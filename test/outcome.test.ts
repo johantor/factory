@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { readSession } from '../src/outcome.ts';
 
-const crew = { outcome: 'go', branch: 'fix/1-date', reason: 'Done', blocking: [], skippedChecks: [] };
+const crew = { outcome: 'go', branch: 'fix/1-date', reason: 'Done', blocking: [], skippedChecks: [], proof: [{ file: 'a.png', caption: 'After' }] };
 const success = { type: 'result', subtype: 'success', is_error: false, total_cost_usd: 1.5, structured_output: crew };
 
 function read(...lines: (object | string)[]) {

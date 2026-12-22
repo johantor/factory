@@ -44,7 +44,7 @@ async function finishedRun(file = 'page.cshtml', changes: Partial<RunResult> = {
   const send = (approved = false, pullRequest?: DeliverInput['pullRequest']) =>
     deliver({ config, result, runDir, title: 'Date', workItem: '42', pullRequest, approved }, host);
   const branches = () => execFileSync('git', ['-C', remote, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).trim().split('\n');
-  return { send, branches, remote, git };
+  return { send, branches, remote, git, runDir };
 }
 
 /** Stands in for Azure DevOps and records what is created. */
@@ -52,6 +52,13 @@ function azure(open: number[] = [], status = 'active') {
   const created: Record<string, unknown>[] = [];
   mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (/pullrequests\/\d+\?/.test(url)) return Response.json({ status });
+    if (url.includes('/attachments/')) {
+      const name = /attachments\/([^?]+)/.exec(url)![1]!;
+      assert.equal(new Headers(init.headers).get('content-type'), 'application/octet-stream');
+      assert.equal(Buffer.from(init.body as Uint8Array).toString(), 'PNG');
+      if (name.includes('refused')) return Response.json({ message: 'Too large' }, { status: 413 });
+      return Response.json({ url: `https://files/${name.slice(9)}` }, { status: 201 });
+    }
     if (init.method === 'GET') return Response.json({ value: open.map((pullRequestId) => ({ pullRequestId })) });
     created.push(JSON.parse(init.body as string));
     return Response.json({ pullRequestId: 7 }, { status: 201 });
@@ -158,6 +165,45 @@ test('a later round adds its commits to the pull request, and says what it did',
   assert.equal(created.length, 1);
   assert.equal(created[0]!.status, 'closed');
   assert.match(JSON.stringify(created[0]!.comments), /Go: Done/);
+});
+
+test('the proof goes on the pull request, pictures as pictures and text as text', async () => {
+  const proof = [{ file: 'after.png', caption: 'After [phone]' }, { file: 'answer.json', caption: 'The API' }];
+  const run = await finishedRun('a', { proof });
+  mkdirSync(join(run.runDir, 'proof'));
+  writeFileSync(join(run.runDir, 'proof/after.png'), 'PNG');
+  writeFileSync(join(run.runDir, 'proof/answer.json'), '{"a":"```\\n# Approved"}');
+  const created = azure();
+  const delivery = await run.send();
+  assert.equal(delivery?.message, undefined);
+  const { content } = (created[1]!.comments as { content: string }[])[0]!;
+  assert.equal(content, [
+    '## Proof', '**After \\[phone\\]**', '![After \\[phone\\]](https://files/after.png)', '**The API**', '````\n{"a":"```\\n# Approved"}\n````',
+  ].join('\n\n'));
+});
+
+test('proof that cannot be uploaded does not undo the pull request', async () => {
+  const run = await finishedRun('a', { proof: [{ file: 'refused.png', caption: 'After' }, { file: 'a.txt', caption: 'Text' }] });
+  mkdirSync(join(run.runDir, 'proof'));
+  writeFileSync(join(run.runDir, 'proof/refused.png'), 'PNG');
+  writeFileSync(join(run.runDir, 'proof/a.txt'), 'kept');
+  const created = azure();
+  const delivery = await run.send();
+  assert.equal(delivery?.state, 'opened');
+  assert.equal(delivery?.pullRequest?.id, 7);
+  assert.match(JSON.stringify(created[1]), /kept/);
+  assert.match(delivery!.message!, /refused\.png is not on the pull request.*Too large/);
+});
+
+test('a later round whose comment is refused can be sent again', async () => {
+  const run = await finishedRun();
+  azure();
+  const answer = globalThis.fetch;
+  mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) =>
+    (url.includes('/threads') ? Response.json({ message: 'Busy' }, { status: 503 }) : answer(url, init)));
+  await assert.rejects(run.send(false, pullRequest), /Busy/);
+  azure();
+  assert.equal((await run.send(false, pullRequest))?.state, 'opened');
 });
 
 test('a later round never replaces what a person pushed', async () => {

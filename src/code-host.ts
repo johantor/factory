@@ -5,7 +5,10 @@ import type { Config } from './config.ts';
 export interface CodeHost {
   /** Opens a pull request, or finds the one that is already open for the branch. */
   open(request: NewPullRequest): Promise<{ id: number; url: string }>;
+  /** `text` is Markdown. */
   comment(id: number, text: string): Promise<void>;
+  /** Uploads a picture and returns the address that a comment can show it by. */
+  attach(id: number, name: string, content: Uint8Array): Promise<string>;
   state(id: number): Promise<PullRequestState>;
   /** `seen` holds the keys of feedback that was read before; it is left out. */
   feedback(id: number, seen: string[]): Promise<Feedback[]>;

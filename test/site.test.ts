@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,6 +78,29 @@ test('adds, edits, orders and removes items', async () => {
 test('reads the text of a work item', async () => {
   const response = await send('POST', '/api/brief', { repo: 'site', workItem: '7' });
   assert.deepEqual(await response.json(), { brief: '# Bug 7 in site' });
+});
+
+test('shows the proof that a run listed, and nothing else in its folder', async () => {
+  mkdirSync(join(dir, 'proof'), { recursive: true });
+  writeFileSync(join(dir, 'proof/after.png'), 'PNG');
+  writeFileSync(join(dir, 'proof/other.txt'), 'not listed');
+  const { id } = queue.add({ repo: 'site', brief: 'Proof' });
+  while (queue.items.find((item) => item.status === 'queued')!.id !== id) queue.move(id, -1);
+  queue.setPaused(false);
+  assert.equal(queue.take()?.id, id);
+  queue.finish(id, {
+    outcome: 'go', reason: '', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+    proof: [{ file: 'after.png', caption: 'After' }],
+  }, { pause: true });
+  const response = await send('GET', `/api/items/${id}/proof/after.png`);
+  assert.equal(await response.text(), 'PNG');
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+  for (const name of ['other.txt', '..%2Fqueue.json', 'after.png/..']) {
+    assert.notEqual((await send('GET', `/api/items/${id}/proof/${name}`)).status, 200);
+  }
+  assert.equal((await send('GET', `/api/items/${id}/proof/after.png`, undefined, { cookie: '' })).status, 401);
+  queue.remove(id);
 });
 
 test('checks the queries, and shows what went wrong', async () => {

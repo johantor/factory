@@ -8,6 +8,7 @@ test('neither a work item nor a question can pass for something else', () => {
   assert.equal(prompt.match(/<\/work-item>/g)?.length, 1);
   assert.equal(prompt.match(/<\/question>/g)?.length, 1);
   assert.equal(prompt.match(/<\/answer>/g)?.length, 1);
+  assert.match(prompt, /each finished step of the plan is on the branch/);
   assert.match(prompt, /<b>it<\/b>/);
   assert.match(prompt, /<answer>\nBlue\n<\/answer>/);
 });

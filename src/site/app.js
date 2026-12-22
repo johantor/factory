@@ -56,11 +56,28 @@ function button(label, item, work) {
 const post = (item, action) => () => api('POST', `/api/items/${item.id}/${action}`);
 
 function fold(item, title, text) {
-  if (!text) return undefined;
+  return text ? details(item, title, el('pre', { textContent: text })) : undefined;
+}
+
+function details(item, title, ...content) {
   const key = `${item.id} ${title}`;
-  const element = el('details', { open: opened.has(key) }, el('summary', { textContent: title }), el('pre', { textContent: text }));
+  const element = el('details', { open: opened.has(key) }, el('summary', { textContent: title }), ...content);
   element.addEventListener('toggle', () => (element.open ? opened.add(key) : opened.delete(key)));
   return element;
+}
+
+const isImage = (file) => /\.(png|jpe?g|gif)$/i.test(file);
+
+function proof(item) {
+  const files = item.result.proof ?? [];
+  if (!files.length) return undefined;
+  const figures = files.map(({ file, caption }) => {
+    const address = `/api/items/${item.id}/proof/${file}?${item.runId}`;
+    const link = el('a', { href: address, target: '_blank' },
+      isImage(file) ? el('img', { src: address, alt: caption, loading: 'lazy' }) : file);
+    return el('figure', {}, el('figcaption', { textContent: caption }), link);
+  });
+  return details(item, `Proof (${files.length})`, ...figures);
 }
 
 function steps(item) {
@@ -128,7 +145,7 @@ function pullRequest({ pullRequest: request, delivery: sent }) {
 }
 
 function delivery({ delivery: sent }) {
-  if (!sent || sent.state === 'opened') return undefined;
+  if (!sent || (sent.state === 'opened' && !sent.message)) return undefined;
   if (sent.state === 'sending') return el('p', { className: 'reason', textContent: 'Sending…' });
   return el('p', { className: `reason ${sent.state}`, textContent: sent.message });
 }
@@ -145,6 +162,7 @@ function finishedCard(item) {
       el('span', { className: `outcome ${result.outcome}`, textContent: `${OUTCOME[result.outcome]}. ` }), result.reason),
     pullRequest(item),
     delivery(item),
+    proof(item),
     fold(item, `Blocking (${result.blocking.length})`, result.blocking.join('\n')),
     fold(item, `Checks that did not run (${result.skippedChecks.length})`, result.skippedChecks.join('\n')),
     fold(item, `Commits (${result.commits.length})`, result.commits.length ? commits : ''),

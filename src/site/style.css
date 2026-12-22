@@ -55,6 +55,10 @@ a { color: var(--accent); font-weight: 600; }
 .outcome.failed, .outcome.no-go { color: var(--bad); }
 .outcome.blocked { color: var(--wait); }
 
+figure { margin: .75rem 0 0; }
+figcaption { margin-bottom: .25rem; font-size: .875rem; }
+figure img { max-width: 100%; border: 1px solid var(--line); }
+
 .steps { margin: .75rem 0 0; padding: 0; list-style: none; }
 .steps li { display: flex; gap: .75rem; padding: .3rem 0; border-top: 1px solid var(--line); margin: 0; }
 .steps span:first-child { flex: 1; overflow-wrap: anywhere; }
