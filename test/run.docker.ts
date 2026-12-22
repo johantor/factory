@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseConfig, type Config } from '../src/config.ts';
+import { SourceRepo } from '../src/git.ts';
 import { run, type Continuation } from '../src/run.ts';
 
 const site = new URL('./site/', import.meta.url).pathname;
@@ -40,11 +41,12 @@ files:
 ${extra}`, dir);
 }
 
-async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation } = {}) {
+async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation; pullRequestBranch?: string } = {}) {
   const id = `factory-test-${name}-${process.pid}`;
   const runDir = join(dir, name);
+  const { continues, pullRequestBranch } = options;
   const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : new AbortController().signal;
-  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, continues: options.continues, log: () => {}, signal });
+  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, continues, pullRequestBranch, log: () => {}, signal });
   const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' })
     + execFileSync('docker', ['network', 'ls', '-q', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' });
   assert.equal(left, '', 'containers or networks were left behind');
@@ -106,6 +108,45 @@ test('runs', concurrency, async (t) => {
       assert.match(result.reason, /continued$/);
       assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue', 'feat: show the date']);
     }),
+    t.test('a round goes on from the pull request, also after a person pushed to it', async () => {
+      const remote = join(dir, 'remote.git');
+      git('clone', '-q', '--bare', repo, remote);
+      const settings = { ...config(), repo: remote };
+      const first = await runOnce('first-round', settings);
+      assert.equal(first.result.outcome, 'go', first.result.reason);
+      const clone = join(dir, 'by-hand');
+      const hand = (...args: string[]) => execFileSync('git', ['-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args]);
+      await new SourceRepo(first.runDir).push(remote, 'factory/feat/date', 'x');
+      execFileSync('git', ['clone', '-q', '-b', 'factory/feat/date', remote, clone]);
+      writeFileSync(join(clone, 'by-hand'), '');
+      hand('add', '-A');
+      hand('commit', '-qm', 'fix: by hand');
+      hand('push', '-q');
+      const round = (name: string, feedback: string) => runOnce(name, settings, {
+        continues: { fromRunDir: first.runDir, branch: 'feat/date', answers: [], feedback: [feedback] }, pullRequestBranch: 'factory/feat/date',
+      });
+      const [{ result }, idle] = await Promise.all([round('round', 'Make it blue'), round('round-idle', 'Nothing to do')]);
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.match(result.reason, /continued$/);
+      assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue'], 'only the new commits');
+      assert.equal(idle.result.outcome, 'go', idle.result.reason);
+      assert.deepEqual(idle.result.commits, []);
+
+      // A round that stops with a question holds a commit that the pull request does not have.
+      const asked = await round('round-question', 'Which colour?');
+      assert.equal(asked.result.outcome, 'blocked', asked.result.reason);
+      assert.equal(asked.result.commits.length, 1);
+      const answer = async (name: string) => (await runOnce(name, settings, {
+        continues: { fromRunDir: asked.runDir, branch: 'feat/date', answers: [{ question: 'Which?', answer: 'Blue' }], feedback: ['Which colour?'] },
+        pullRequestBranch: 'factory/feat/date',
+      })).result;
+      assert.match((await answer('round-question-a')).reason, /asked$/, 'its commit is still there');
+      writeFileSync(join(clone, 'by-hand-2'), '');
+      hand('add', '-A');
+      hand('commit', '-qm', 'fix: by hand again');
+      hand('push', '-q');
+      assert.match((await answer('round-question-b')).reason, /theirs$/, 'the pull request wins');
+    }),
     t.test('a question before the first commit names no branch', async () => {
       const { result } = await runOnce('early-question', config());
       assert.equal(result.outcome, 'blocked', result.reason);
@@ -116,8 +157,9 @@ test('runs', concurrency, async (t) => {
       assert.match(result.reason, /"\.claude" is a folder in the repository/);
     }),
     t.test('a file for a folder outside the repository is copied', async () => {
-      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/home/agent/' }] });
+      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/opt/' }] });
       assert.equal(result.outcome, 'go', result.reason);
+      assert.doesNotMatch(result.reason, /LEAKED/);
     }),
     t.test('a listed file that git sees stops the run', async () => {
       const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });

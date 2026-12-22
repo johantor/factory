@@ -20,11 +20,13 @@ export interface RunResult {
   usd?: number;
 }
 
-/** An earlier run that ended with a question, and every answer so far. */
+/** An earlier run to go on from, and what a person or a build said since. */
 export interface Continuation {
   fromRunDir: string;
   branch?: string;
   answers: Answer[];
+  /** Failed builds and review comments on the pull request. */
+  feedback?: string[];
 }
 
 export interface Answer {
@@ -38,6 +40,8 @@ export interface RunInput {
   brief: string;
   runDir: string;
   continues?: Continuation;
+  /** The branch of the pull request that an earlier round opened. */
+  pullRequestBranch?: string;
   log: (line: string) => void;
   /** Aborted when the user stops the run. */
   signal: AbortSignal;
@@ -89,8 +93,8 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   const { config, runDir, log } = input;
 
   log(`Cloning ${config.baseBranch}`);
-  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir);
-  const base = await source.head(config.baseBranch);
+  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir, input.pullRequestBranch);
+  const start = await source.start();
   const bundle = join(runDir, 'source.bundle');
   await source.createBundle(bundle, config.baseBranch);
 
@@ -106,7 +110,7 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   }
 
   // After the page check: the branch can hold work that is half done.
-  if (input.continues) await restore(sandbox, input.continues);
+  if (input.continues) await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
 
   log('Running crew');
   const session = await runCrew(input, sandbox);
@@ -121,12 +125,14 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
     log(`Collecting the commits on ${branch}`);
     const file = join(runDir, 'result.bundle');
     // Named only with its commits: a run that continues this one looks for both.
-    if (await exportCommits(sandbox, base, branch, file)) {
-      Object.assign(result, { branch, ...(await source.importBundle(file, base)) });
+    if (await exportCommits(sandbox, start, branch, file)) {
+      Object.assign(result, { branch, ...(await source.importBundle(file)) });
     }
   }
-  // Crew's word is not enough: a `go` has to come with commits.
-  if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
+  // The pull request holds its commits, so a later round can end without new ones.
+  if (input.pullRequestBranch) result.branch = branch;
+  // Crew's word is not enough: otherwise a `go` has to come with commits.
+  else if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
   result.outcome = outcome;
 }
 
@@ -160,13 +166,28 @@ async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
 }
 
 /** Brings back the branch and the plan of the run that this one continues. */
-async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation): Promise<void> {
+async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, hasPullRequest: boolean): Promise<void> {
   const bundle = join(fromRunDir, 'result.bundle');
+  const heads: string[] = [];
+  if (hasPullRequest) {
+    await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/source.bundle', 'refs/factory/start']);
+    heads.push(await sandbox.mustAgent(['git', 'rev-parse', 'FETCH_HEAD']));
+  }
   if (branch && existsSync(bundle)) {
     await sandbox.copyToAgent([{ from: bundle, to: '/tmp/result.bundle' }]);
-    await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/result.bundle', `refs/factory/result:refs/heads/${branch}`]);
+    // Its first commit can be missing when a person rewrote the pull request's branch.
+    const fetched = await sandbox.agent(['git', 'fetch', '--quiet', '/tmp/result.bundle', 'refs/factory/result']);
+    if (fetched.code === 0) heads.push(await sandbox.mustAgent(['git', 'rev-parse', 'FETCH_HEAD']));
+    else if (!hasPullRequest) throw new Error(`The earlier commits could not be read\n${fetched.stderr}`);
+  }
+  // The earlier run can be ahead of the pull request, when it stopped with a question, or behind it,
+  // when a person pushed. A push has to build on the pull request, so that one wins.
+  const [first, second] = heads;
+  const ahead = first && second && (await sandbox.agent(['git', 'merge-base', '--is-ancestor', first, second])).code === 0;
+  const head = ahead ? second : first;
+  if (branch && head) {
     // Forced, since the site that the page check started can have changed files.
-    await sandbox.mustAgent(['git', 'checkout', '--quiet', '--force', branch, '--']);
+    await sandbox.mustAgent(['git', 'checkout', '--quiet', '--force', '-B', branch, head, '--']);
   }
   const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
   const dir = await planDirectory(sandbox);
@@ -185,7 +206,7 @@ async function runCrew(input: RunInput, sandbox: Sandbox) {
   let stderr = '';
   try {
     const claude = await sandbox.agent(claudeCommand(config), {
-      input: buildPrompt(input.brief, config.baseBranch, input.continues?.answers),
+      input: buildPrompt(input.brief, config.baseBranch, input.continues),
       // Never both: Claude Code would pick the API key, which is billed per token.
       passEnv: [CLAUDE_LOGINS[config.claudeLogin]],
       stdoutFile: events,
@@ -215,12 +236,12 @@ function claudeCommand(config: Config): string[] {
 }
 
 /** Writes the branch's new commits to a bundle. False when there are none. */
-async function exportCommits(sandbox: Sandbox, base: string, branch: string, file: string): Promise<boolean> {
+async function exportCommits(sandbox: Sandbox, start: string, branch: string, file: string): Promise<boolean> {
   const head = await sandbox.mustAgent(['git', 'rev-parse', '--verify', '--end-of-options', `refs/heads/${branch}`]);
-  if ((await sandbox.mustAgent(['git', 'rev-list', '--count', `${base}..${head}`])) === '0') return false;
+  if ((await sandbox.mustAgent(['git', 'rev-list', '--count', `${start}..${head}`])) === '0') return false;
   // A fixed name, so the branch name, which the agent chose, never becomes a ref on this computer.
   await sandbox.mustAgent(['git', 'update-ref', 'refs/factory/result', head]);
-  const command = ['git', 'bundle', 'create', '--quiet', '-', 'refs/factory/result', `^${base}`];
+  const command = ['git', 'bundle', 'create', '--quiet', '-', 'refs/factory/result', `^${start}`];
   const created = await sandbox.agent(command, { stdoutFile: file });
   if (created.code !== 0) throw new Error(`The commits could not be exported\n${created.stderr}`);
   return true;

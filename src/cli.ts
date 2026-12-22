@@ -5,6 +5,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadAccessKey } from './access.ts';
+import { codeHostOf } from './code-host.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
 import { deliver } from './deliver.ts';
 import { Feed } from './feed.ts';
@@ -13,7 +14,7 @@ import { run, type RunResult } from './run.ts';
 import { Sandbox } from './sandbox.ts';
 import { createSite } from './server.ts';
 import { trackerOf } from './tracker.ts';
-import { Worker, type DeliverItem, type RunItem } from './worker.ts';
+import { Worker, type DeliverItem, type ReadState, type RunItem } from './worker.ts';
 
 const USAGE = `usage: factory start [--lan]
        factory run <work item ID> --repo <folder with factory.yml>
@@ -43,7 +44,7 @@ async function start(lan: boolean): Promise<number> {
   mkdirSync(REPOS, { recursive: true, mode: 0o700 });
   const key = loadAccessKey(join(HOME, 'access-key'));
   const queue = new Queue(join(HOME, 'queue.json'));
-  const worker = new Worker(queue, runItem, deliverItem);
+  const worker = new Worker(queue, runItem, deliverItem, readState);
   const repos = () => readdirSync(REPOS).filter((name) => existsSync(join(REPOS, name, 'factory.yml'))).sort();
   const load = (repo: string) => loadConfig(join(REPOS, repo));
   const stopFeed = new AbortController();
@@ -91,12 +92,18 @@ const runItem: RunItem = (item, signal) => {
   checkLogin(config);
   console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
   const continues = item.continues && { ...item.continues, fromRunDir: runDir(item.continues.runId) };
-  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, log: () => {}, signal });
+  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, pullRequestBranch: item.pullRequest?.branch, log: () => {}, signal });
 };
 
 const deliverItem: DeliverItem = async (item, result, approved) => {
-  const { repo, runId, title, workItem } = item;
-  return deliver({ config: loadConfig(join(REPOS, repo)), result, runDir: runDir(runId!), title, workItem, approved });
+  const { repo, runId, title, workItem, pullRequest } = item;
+  return deliver({ config: loadConfig(join(REPOS, repo)), result, runDir: runDir(runId!), title, workItem, pullRequest, approved });
+};
+
+const readState: ReadState = async ({ repo, pullRequest }) => {
+  const host = codeHostOf(loadConfig(join(REPOS, repo)));
+  if (!host) throw new Error('factory.yml names another repository now, so this pull request is out of reach');
+  return host.state(pullRequest!.id);
 };
 
 function lanAddresses(): string[] {

@@ -25,7 +25,7 @@ export interface Config {
   baseBranch: string;
   claudeLogin: keyof typeof CLAUDE_LOGINS;
   azureBoards?: { organization: string; project: string };
-  /** Sign-in addresses, in lower case, of those whose changes in the tracker may start a run. */
+  /** Sign-in addresses, in lower case, of those whose work items and comments may start a run. */
   people: string[];
   /** The saved query, by its ID, that fills the queue. */
   feed?: { query: string };
@@ -38,7 +38,13 @@ export interface Config {
   files: FileCopy[];
   pages: string[];
   allowHosts: string[];
-  limits: { minutes: number; memory: string; usd: number };
+  limits: {
+    minutes: number;
+    memory: string;
+    usd: number;
+    /** How often feedback may send a pull request back to crew. */
+    rounds: number;
+  };
 }
 
 type Fields = Record<string, unknown>;
@@ -74,7 +80,7 @@ export function parseConfig(text: string, dir: string): Config {
   if (query && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(query)) {
     throw new Error('feed.query: expected the ID of a saved query, from its address in Azure Boards');
   }
-  const limits = fields(root.limits ?? {}, 'limits', ['minutes', 'memory', 'usd']);
+  const limits = fields(root.limits ?? {}, 'limits', ['minutes', 'memory', 'usd', 'rounds']);
 
   const env = strings(root.env, 'env');
   const secrets = list(root.secrets, 'secrets');
@@ -112,6 +118,7 @@ export function parseConfig(text: string, dir: string): Config {
       minutes: positive(limits.minutes ?? 120, 'limits.minutes'),
       memory: string(limits.memory ?? '8g', 'limits.memory'),
       usd: positive(limits.usd ?? 10, 'limits.usd'),
+      rounds: count(limits.rounds ?? 3, 'limits.rounds'),
     },
   };
 }
@@ -152,6 +159,11 @@ function httpsUrl(value: unknown, at: string): string {
 function positive(value: unknown, at: string): number {
   if (typeof value !== 'number' || !(value > 0)) throw new Error(`${at}: expected a number above 0`);
   return value;
+}
+
+function count(value: unknown, at: string): number {
+  if (!Number.isInteger(value) || (value as number) < 0) throw new Error(`${at}: expected a whole number, 0 or more`);
+  return value as number;
 }
 
 function list(value: unknown, at: string): string[] {

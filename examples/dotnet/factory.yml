@@ -7,9 +7,9 @@ azureBoards:
   organization: https://dev.azure.com/acme
   project: Site
 
-# Fills the queue from a saved query. An item is taken once, and only when one of these people was the
-# last to change it. The ID is in the query's address.
+# Whose words may start a run: work items from the query, and comments on a pull request.
 # people: [anna@acme.example]
+# Fills the queue from a saved query. The ID is in the query's address.
 # feed: { query: 00000000-0000-0000-0000-000000000000 }
 
 # subscription: CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`. api-key: ANTHROPIC_API_KEY,
@@ -60,3 +60,5 @@ limits:
   memory: 8g
   # Stops a run that uses more than this at API prices. On a subscription it is a measure, not a bill.
   usd: 10
+  # How often a failed build or a comment may send a pull request back to crew.
+  rounds: 3

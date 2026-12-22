@@ -6,6 +6,7 @@ prompt="$(cat)"
 branch=feat/date
 outcome=go
 found=()
+[ "$(stat -c %U /opt)" = agent ] && found+=(LEAKED-owner)
 
 [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && found+=(claude-token)
 [ -n "${FACTORY_ADO_TOKEN:-}" ] && found+=(LEAKED-ado-token)
@@ -36,6 +37,16 @@ case "$prompt" in
   *scenario:no-commits*) git branch "$branch" ;;
   *scenario:early-question*) git checkout -q -b "$branch"; outcome=blocked ;;
   *scenario:blocked*) outcome=blocked; branch= ;;
+  *scenario:round-question*'<answer>'*)
+    [ -f by-hand-2 ] && found+=(theirs)
+    grep -q asked server.mjs && found+=(asked)
+    git commit -q --allow-empty -m "feat: answered" ;;
+  *scenario:round-question*) echo asked >>server.mjs; git commit -qam "feat: asked"; outcome=blocked ;;
+  *scenario:round*'<feedback>'*)
+    # A person pushed `by-hand` to the pull request after the run that this one continues.
+    [ -f by-hand ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
+    git checkout -q feat/date
+    [[ "$prompt" == *'Nothing to do'* ]] || { echo blue >>server.mjs && git commit -qam "feat: blue"; } ;;
   *'<answer>'*)
     [ "$(git branch --show-current)" = "$branch" ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
     echo blue >>server.mjs && git commit -qam "feat: blue" ;;

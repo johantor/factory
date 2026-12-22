@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { codeHostOf } from './code-host.ts';
 import type { Config } from './config.ts';
-import type { Queue } from './queue.ts';
+import type { Item, Queue } from './queue.ts';
 import { trackerOf } from './tracker.ts';
 
 const CHECK_MS = 5 * 60_000;
@@ -8,6 +9,8 @@ const CHECK_MS = 5 * 60_000;
 const MAX_FOUND = 200;
 /** The rest waits in the tracker, where its order can still change. */
 const MAX_WAITING = 10;
+/** A reviewer who is still writing gets one round for all of it. */
+const QUIET_MS = 10 * 60_000;
 
 export interface FeedStatus {
   repo: string;
@@ -25,7 +28,7 @@ export interface FeedOptions {
   stop: AbortSignal;
 }
 
-/** Fills the queue from each repo's saved query. */
+/** Finds work: what each repo's saved query lists, and feedback on the pull requests that are open. */
 export class Feed {
   private readonly options: FeedOptions;
   private checking?: Promise<void>;
@@ -43,7 +46,7 @@ export class Feed {
     }
   }
 
-  /** Checks every query now, or joins the check that is under way. */
+  /** Checks everything now, or joins the check that is under way. */
   check(): Promise<void> {
     this.checking ??= this.checkAll().finally(() => (this.checking = undefined));
     return this.checking;
@@ -54,18 +57,45 @@ export class Feed {
     for (const repo of this.options.repos()) {
       if (this.options.stop.aborted) return;
       const checkedAt = new Date().toISOString();
+      const open = this.options.queue.items.filter((item) => item.repo === repo && hasOpenPullRequest(item));
       const problems: string[] = [];
+      const report = (error: Error) => void problems.push(error.message);
       try {
         const config = this.options.load(repo);
-        if (!config.feed) continue;
-        await this.fill(repo, config, config.feed.query, problems);
+        if (!config.feed && !open.length) continue;
+        for (const item of open) await this.readFeedback(item, config).catch(report);
+        if (config.feed) await this.fill(repo, config, config.feed.query, problems);
       } catch (error) {
-        problems.push((error as Error).message);
+        report(error as Error);
       }
       status.push({ repo, checkedAt, problem: problems.join('\n') || undefined });
     }
     this.status = status;
     this.options.added();
+  }
+
+  /** Sends the pull request back to crew when a build failed or a reviewer commented. */
+  private async readFeedback(item: Item, config: Config): Promise<void> {
+    const { queue, stop } = this.options;
+    if (stop.aborted) return;
+    const host = codeHostOf(config);
+    const { id, pullRequest } = item;
+    if (!host || !pullRequest) return;
+    const state = await host.state(pullRequest.id);
+    // A round that is not on the pull request yet has to go there, or be answered, first.
+    const isDelivered = item.delivery?.state === 'opened';
+    const feedback = state === 'open' && isDelivered ? await host.feedback(pullRequest.id, pullRequest.seen) : [];
+    // While the answer was on its way, the factory can have been stopped, or a person can have removed it.
+    if (stop.aborted || !queue.items.some((candidate) => candidate.id === id && hasOpenPullRequest(candidate))) return;
+    if (state !== 'open') return queue.updatePullRequest(id, { state, note: undefined });
+
+    const counts = feedback.filter(({ by }) => by === undefined || config.people.includes(by.toLowerCase()));
+    if (!counts.length && pullRequest.note) queue.updatePullRequest(id, { note: undefined });
+    if (!counts.length || counts.some(({ at }) => at && Date.now() - Date.parse(at) < QUIET_MS)) return;
+    const { rounds } = config.limits;
+    if (pullRequest.rounds < rounds) return queue.startRound(id, counts);
+    const note = rounds ? `There is new feedback, and all ${rounds} rounds are used` : 'There is new feedback';
+    if (pullRequest.note !== note) queue.updatePullRequest(id, { note });
   }
 
   /** Adds what a person should look at to `problems`. */
@@ -93,4 +123,8 @@ export class Feed {
       else problems.push(`${id} was not taken: ${changedBy || 'an unknown person'} changed it last and is not under people`);
     }
   }
+}
+
+function hasOpenPullRequest(item: Item): boolean {
+  return item.status === 'finished' && item.pullRequest?.state === 'open';
 }

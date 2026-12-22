@@ -1,3 +1,4 @@
+import type { PullRequestState } from './code-host.ts';
 import type { Delivery } from './deliver.ts';
 import { QueueError, type Item, type Queue } from './queue.ts';
 import type { RunResult } from './run.ts';
@@ -5,6 +6,8 @@ import type { RunResult } from './run.ts';
 export type RunItem = (item: Item, signal: AbortSignal) => Promise<RunResult>;
 /** What happens with a run's result: a pull request, or a question on the work item. */
 export type DeliverItem = (item: Item, result: RunResult, approved: boolean) => Promise<Delivery | undefined>;
+/** Reads whether an item's pull request can still take commits. */
+export type ReadState = (item: Item) => Promise<PullRequestState>;
 
 interface Current {
   abort: AbortController;
@@ -17,13 +20,17 @@ export class Worker {
   private readonly queue: Queue;
   private readonly runItem: RunItem;
   private readonly deliverItem: DeliverItem;
+  private readonly readState: ReadState;
   private readonly current = new Map<string, Current>();
   private closing = false;
 
-  constructor(queue: Queue, runItem: RunItem, deliverItem: DeliverItem = async () => undefined) {
+  constructor(
+    queue: Queue, runItem: RunItem, deliverItem: DeliverItem = async () => undefined, readState: ReadState = async () => 'open',
+  ) {
     this.queue = queue;
     this.runItem = runItem;
     this.deliverItem = deliverItem;
+    this.readState = readState;
   }
 
   /** Starts items while there is room. Call it after every change to the queue. */
@@ -68,6 +75,12 @@ export class Worker {
   private async process(item: Item, run: Current): Promise<void> {
     let result: RunResult;
     try {
+      const state = item.pullRequest ? await this.readState(item) : 'open';
+      if (state !== 'open') {
+        this.queue.finish(item.id, failure(`Did not run: its pull request was ${state} first`), { pause: false });
+        this.queue.updatePullRequest(item.id, { state });
+        return;
+      }
       result = await this.runItem(item, run.abort.signal);
     } catch (error) {
       result = failure(error instanceof Error ? error.message : String(error));

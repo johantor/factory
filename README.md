@@ -18,7 +18,7 @@ mkdir -p ~/.factory/repos
 cp -R examples/dotnet ~/.factory/repos/site   # then edit factory.yml
 
 export CLAUDE_CODE_OAUTH_TOKEN=…              # from `claude setup-token`
-export FACTORY_ADO_TOKEN=…                    # code: read and write, work items: read and write
+export FACTORY_ADO_TOKEN=…                    # code: read and write, work items: read and write, build: read
 node src/cli.ts start                         # --lan to reach it from your phone
 ```
 
@@ -56,18 +56,33 @@ A query that finds more than 200 items is an error, and nothing is taken.
 | `blocked` | shows the question on the site and adds it to the work item's discussion |
 
 Your answer on the site puts the item first in the queue. The run goes on from its branch and plan;
-work that crew had not committed is lost.
+work that crew had not committed is lost. When you push to the pull request before you answer, crew's commits
+that were not on it yet are left out, and crew is told to check its plan.
 
 A push can start a pipeline, and a pipeline can read secrets. So when crew changed a pipeline file
 (`azure-pipelines*.yml`, `.azure-pipelines/`, `.azuredevops/`, `.github/workflows/`), nothing is
 pushed until you press the button. The factory does not see a pipeline file with another name, or a
 script that a pipeline calls: protect those with the pipeline's own permissions.
 
-The factory only creates branches, all named `factory/…`. A pipeline that runs for every branch runs
-for these too. It never pushes to an existing one, and never completes a pull
-request. Give it an Azure DevOps identity of its own: with your token its pull requests count as
+The factory pushes only to branches it made, all named `factory/…`, and never forces a push. A pipeline
+that runs for every branch runs for these too. It never completes a pull request. Give it an Azure DevOps identity of its own: with your token its pull requests count as
 yours, and a policy can then stop you from approving them. A repository without an
 `https://` address in Azure Repos keeps its commits in the run folder.
+
+### Feedback on the pull request
+
+Every five minutes the factory looks at its open pull requests. These send the work back to crew:
+
+- a failed build of the pull request, with the errors and the end of the log of each failed step;
+- a comment that is not resolved, by someone under `people`. The factory waits until the last comment is
+  ten minutes old, so write all of them first.
+
+Crew goes on from the pull request's branch as it is then, your own commits included. New commits go on top,
+and the factory adds a comment that says what happened. Resolve the comments yourself; each is
+handed over once. A round never changes whether the pull request is a draft, so read the factory's comment:
+a round can end as `no-go` on a pull request that you published.
+
+After three rounds (`limits.rounds`) the site says that a person is needed. 0 turns this off.
 
 ## Settings and secrets of a project
 
