@@ -79,6 +79,18 @@ The container is the boundary; crew's own guards are not a sandbox.
 `factory.yml` lives on this computer and not in the repository, so a run cannot change its own
 limits. The service containers (`services`) are not restricted beyond the network.
 
+## Update
+
+[Releases](https://github.com/johantor/factory/releases) say what changed in each version. Stop the factory,
+then:
+
+```bash
+git fetch --tags && git checkout v0.2.0   # the version you want
+npm install
+```
+
+The queue and the run folders are in `~/.factory`, so they stay.
+
 ## Not covered yet
 
 - Git LFS files and submodules are not in the container's clone.

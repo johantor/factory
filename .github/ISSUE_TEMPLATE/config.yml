@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/johantor/factory/security/advisories/new
+    about: Report a way out of the container, or a leaked secret, in private.
