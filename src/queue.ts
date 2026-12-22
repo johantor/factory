@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
-import type { RunResult } from './run.ts';
+import type { Delivery } from './deliver.ts';
+import type { Answer, RunResult } from './run.ts';
 
 export interface Item {
   id: string;
@@ -16,9 +17,12 @@ export interface Item {
   /** How often the factory went down during this item. */
   interruptions: number;
   result?: RunResult;
+  delivery?: Delivery;
+  /** Set when a person answered a question: the run to continue, and every answer so far. */
+  continues?: { runId: string; branch?: string; answers: Answer[] };
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues'>;
 
 interface State {
   paused: boolean;
@@ -43,6 +47,10 @@ export class Queue {
     // A damaged file throws here: starting empty would overwrite what is left of the queue.
     const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
     this.state = { paused: false, parallel: 1, items: [], ...saved };
+    for (const item of this.state.items) {
+      if (item.delivery?.state !== 'sending') continue;
+      item.delivery = { state: 'failed', message: 'The factory stopped while it was sending this' };
+    }
   }
 
   get items(): readonly Item[] {
@@ -100,15 +108,43 @@ export class Queue {
   remove(id: string): void {
     const item = this.get(id);
     if (item.status === 'running') throw new QueueError('Stop the run before you remove it');
+    if (item.delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
     this.state.items.splice(this.state.items.indexOf(item), 1);
     this.save();
   }
 
   /** Queues a finished item's brief again and keeps the finished one as history. */
   retry(id: string): Item {
-    const { repo, workItem, brief, status } = this.get(id);
+    const { repo, workItem, brief, continues, status } = this.get(id);
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    return this.add({ repo, workItem, brief });
+    return this.add({ repo, workItem, brief, continues });
+  }
+
+  /** Queues a blocked item again, first in line, to go on from where it stopped. */
+  answer(id: string, answer: string): void {
+    const item = this.get(id);
+    const { runId, result, continues } = item;
+    if (item.status !== 'finished' || result?.outcome !== 'blocked' || !runId) throw new QueueError('This item has no open question');
+    if (item.delivery?.state === 'sending') throw new QueueError('Wait until the question is on the work item');
+    item.continues = {
+      runId,
+      branch: result.branch,
+      answers: [...(continues?.answers ?? []), { question: result.reason, answer }],
+    };
+    item.status = 'queued';
+    item.result = undefined;
+    item.delivery = undefined;
+    item.finishedAt = undefined;
+    const { items } = this.state;
+    items.splice(items.indexOf(item), 1);
+    const first = items.findIndex((candidate) => candidate.status === 'queued');
+    items.splice(first === -1 ? items.length : first, 0, item);
+    this.save();
+  }
+
+  setDelivery(id: string, delivery: Delivery | undefined): void {
+    this.get(id).delivery = delivery;
+    this.save();
   }
 
   setPaused(paused: boolean): void {
@@ -140,11 +176,12 @@ export class Queue {
    * A failed run pauses the queue: a used-up plan or a broken image would otherwise fail every
    * item after it as well.
    */
-  finish(id: string, result: RunResult, options: { pause: boolean }): void {
+  finish(id: string, result: RunResult, options: { pause: boolean; delivery?: Delivery }): void {
     const item = this.get(id);
     item.status = 'finished';
     item.finishedAt = new Date().toISOString();
     item.result = result;
+    item.delivery = options.delivery;
     if (options.pause) this.state.paused = true;
     this.save();
   }

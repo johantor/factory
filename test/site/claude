@@ -10,9 +10,11 @@ found=()
 [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && found+=(claude-token)
 [ -n "${FACTORY_ADO_TOKEN:-}" ] && found+=(LEAKED-ado-token)
 [ -n "${ANTHROPIC_API_KEY:-}" ] && found+=(api-key)
+[ "${FEED_TOKEN:-}" = feed ] && found+=(secret)
 [ -z "$(git remote)" ] && found+=(no-remote)
 [ -S /var/run/docker.sock ] && found+=(LEAKED-docker-socket)
-[ "$(cat seed/data.txt 2>/dev/null)" = seeded ] && touch seed/writable && found+=(files)
+[ "$(cat seed/data.txt 2>/dev/null)" = seeded ] && touch seed/data.txt && found+=(files)
+[ -n "$(git status --porcelain)" ] && found+=(LEAKED-files-into-git)
 [ "$(curl -s http://store/)" = prepared ] && found+=(service)
 curl -s --max-time 5 https://example.com >/dev/null || found+=(proxy-refused)
 curl -s --max-time 5 --noproxy '*' https://1.1.1.1 >/dev/null || found+=(no-direct-route)
@@ -30,8 +32,14 @@ commit() {
 
 case "$prompt" in
   *scenario:hang*) commit; sleep 600 ;;
+  *scenario:crash*) echo "Invalid login" >&2; exit 1 ;;
   *scenario:no-commits*) git branch "$branch" ;;
+  *scenario:early-question*) git checkout -q -b "$branch"; outcome=blocked ;;
   *scenario:blocked*) outcome=blocked; branch= ;;
+  *'<answer>'*)
+    [ "$(git branch --show-current)" = "$branch" ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
+    echo blue >>server.mjs && git commit -qam "feat: blue" ;;
+  *scenario:question*) commit; outcome=blocked ;;
   *) commit ;;
 esac
 

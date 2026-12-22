@@ -92,6 +92,24 @@ test('refuses bad input with a message', async () => {
   assert.equal((await send('GET', '/api/nothing')).status, 404);
 });
 
+test('passes an answer and a push on', async () => {
+  const { id } = queue.add({ repo: 'site', brief: 'A' });
+  const post = async (action: string, body?: object) => (await send('POST', `/api/items/${id}/${action}`, body)).status;
+  assert.equal(await post('answer', { answer: 'x' }), 400);
+  assert.equal(await post('deliver'), 400);
+  queue.setPaused(false);
+  queue.take();
+  queue.setPaused(true);
+  const result = { outcome: 'blocked', reason: 'Colour?', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1 } as const;
+  queue.finish(id, { ...result, commits: [], blocking: [], skippedChecks: [], refusedRequests: [] }, { pause: false, delivery: { state: 'failed' } });
+  assert.equal(await post('deliver'), 200);
+  assert.equal(queue.get(id).delivery, undefined);
+  assert.equal(await post('answer', { answer: ' ' }), 400);
+  assert.equal(await post('answer', { answer: 'Blue' }), 200);
+  assert.deepEqual(queue.get(id).continues?.answers, [{ question: 'Colour?', answer: 'Blue' }]);
+  queue.remove(id);
+});
+
 test('shows a run while its files are half-written', async () => {
   writeFileSync(join(dir, 'plan-date.md'), 'feature: date\n\n- id: view\n  status: in-pro');
   writeFileSync(join(dir, 'events.jsonl'), '{"type":"assistant","message":{"content":[{"type":"text","text":"Planning"}]}}\n{"type":"ass');

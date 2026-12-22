@@ -29,6 +29,8 @@ export interface Config {
   dockerfile: string;
   services: Service[];
   env: Record<string, string>;
+  /** Variables of the factory's own environment that the agent gets, by name. */
+  secrets: string[];
   files: FileCopy[];
   pages: string[];
   allowHosts: string[];
@@ -43,7 +45,7 @@ export const CLAUDE_LOGINS = {
   'api-key': 'ANTHROPIC_API_KEY',
 } as const;
 
-const CREDENTIALS = [...Object.values(CLAUDE_LOGINS), 'ANTHROPIC_AUTH_TOKEN'];
+const CREDENTIALS = [...Object.values(CLAUDE_LOGINS), 'ANTHROPIC_AUTH_TOKEN', 'FACTORY_ADO_TOKEN'];
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 export function loadConfig(repoDir: string): Config {
@@ -54,7 +56,7 @@ export function loadConfig(repoDir: string): Config {
 
 export function parseConfig(text: string, dir: string): Config {
   const root = fields(parse(text), 'factory.yml', [
-    'repo', 'baseBranch', 'azureBoards', 'dockerfile', 'services', 'env', 'files', 'pages', 'allowHosts', 'limits',
+    'repo', 'baseBranch', 'azureBoards', 'dockerfile', 'services', 'env', 'secrets', 'files', 'pages', 'allowHosts', 'limits',
     'claudeLogin',
   ]);
   const boards = root.azureBoards === undefined
@@ -63,8 +65,11 @@ export function parseConfig(text: string, dir: string): Config {
   const limits = fields(root.limits ?? {}, 'limits', ['minutes', 'memory', 'usd']);
 
   const env = strings(root.env, 'env');
-  const credential = CREDENTIALS.find((name) => name in env);
-  if (credential) throw new Error(`env.${credential}: choose the login with claudeLogin and set the variable outside factory.yml`);
+  const secrets = list(root.secrets, 'secrets');
+  const credential = CREDENTIALS.find((name) => name in env || secrets.includes(name));
+  if (credential) throw new Error(`${credential} does not belong in env or secrets: claudeLogin picks the Claude login, and the Azure DevOps token stays outside the run`);
+  const invalid = secrets.find((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+  if (invalid) throw new Error('secrets: list the names of environment variables, not their values');
   const claudeLogin = root.claudeLogin ?? 'subscription';
   if (claudeLogin !== 'subscription' && claudeLogin !== 'api-key') throw new Error('claudeLogin: expected subscription or api-key');
 
@@ -79,6 +84,7 @@ export function parseConfig(text: string, dir: string): Config {
     dockerfile: resolve(dir, string(root.dockerfile ?? 'Dockerfile', 'dockerfile')),
     services: Object.entries(fields(root.services ?? {}, 'services')).map(([name, value]) => service(name, value, dir)),
     env,
+    secrets,
     files: files(root.files, 'files', dir),
     pages: list(root.pages, 'pages').map((page) => {
       if (!page.startsWith('/')) throw new Error(`pages: "${page}" must start with /`);

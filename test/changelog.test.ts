@@ -11,6 +11,8 @@ interface Change {
   source?: string;
   version?: string;
   lock?: string;
+  /** The lock file holds the version a second time, for the root package. */
+  lockRoot?: string;
   changelog?: string;
 }
 
@@ -19,10 +21,10 @@ function check(change: Change) {
   const dir = mkdtempSync(join(tmpdir(), 'factory-'));
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args]);
-  const write = ({ source = 'old', version = '0.2.0', lock = version, changelog = '' }: Change) => {
+  const write = ({ source = 'old', version = '0.2.0', lock = version, lockRoot = version, changelog = '' }: Change) => {
     writeFileSync(join(dir, 'src/a.ts'), source);
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
-    writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ version: lock, packages: { '': { version } } }));
+    writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ version: lock, packages: { '': { version: lockRoot } } }));
     writeFileSync(join(dir, 'CHANGELOG.md'), `${changelog}## [0.2.0]\n\n## [0.1.0]\n`);
     git('add', '-A');
     git('commit', '-qm', 'x', '--allow-empty');
@@ -44,6 +46,7 @@ test('a shipped change needs a new version and a new changelog entry', () => {
   assert.match(check({ source: 'new', version: '0.3.0' }), /^1 .*no new entry/);
   assert.match(check({ source: 'new', version: '0.1.0' }), /^1 .*no new entry/);
   assert.match(check({ source: 'new', version: '0.3.0', lock: '0.2.0', changelog: entry }), /^1 .*package-lock/);
+  assert.match(check({ source: 'new', version: '0.3.0', lockRoot: '0.2.0', changelog: entry }), /^1 .*package-lock/);
 });
 
 test('the release notes are the entry of that version only', () => {

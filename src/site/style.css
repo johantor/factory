@@ -47,6 +47,9 @@ article + article, li + li { margin-top: .75rem; }
 .empty, .note, .meta { margin: 0; color: var(--quiet); }
 .meta { font-size: .875rem; }
 .reason { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
+.reason.held { color: var(--wait); }
+.reason.failed { color: var(--bad); }
+a { color: var(--accent); font-weight: 600; }
 .outcome { font-weight: 650; }
 .outcome.go { color: var(--accent); }
 .outcome.failed, .outcome.no-go { color: var(--bad); }
