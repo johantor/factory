@@ -139,23 +139,23 @@ async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promi
   if ((await sandbox.agent(['test', '-f', '.claude/crew.md'])).code !== 0) {
     throw new Error(`${config.baseBranch} has no .claude/crew.md; run /crew:init in the repository and commit it`);
   }
-  for (const { to } of config.files) {
+  const inCheckout = config.files.map(({ to }) => posix.relative('/work', posix.resolve('/work', to))).filter((path) => !path.startsWith('../'));
+  for (const path of inCheckout) {
     // Docker would put the file inside the folder, and git would then ignore all of the folder.
-    const folder = (await sandbox.agent(['test', '-d', to])).code === 0;
-    if (folder) throw new Error(`files: "${to}" is a folder in the repository; give the full path of the file`);
+    const folder = (await sandbox.agent(['test', '-d', `/work/${path}`])).code === 0;
+    if (folder) throw new Error(`files: "${path || '.'}" is a folder in the repository; give the full path of the file`);
   }
   await sandbox.copyToAgent(config.files);
-  await keepOutOfGit(sandbox, config.files.map(({ to }) => posix.relative('/work', posix.resolve('/work', to))));
+  await keepOutOfGit(sandbox, inCheckout);
 }
 
 /** Such files can hold keys, so crew must not be able to commit them by accident. */
 async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
-  const inside = paths.filter((path) => !path.startsWith('../'));
-  if (!inside.length) return;
-  const lines = inside.map((path) => `/${path.replace(/[\\*?[\]]/g, '\\$&')}\n`).join('');
+  if (!paths.length) return;
+  const lines = paths.map((path) => `/${path.replace(/[\\*?[\]]/g, '\\$&')}\n`).join('');
   await sandbox.agent(['tee', '-a', '.git/info/exclude'], { input: lines });
   // Git ignores the list for a file it tracks, and for one that a .gitignore takes back in.
-  const seen = await sandbox.mustAgent(['git', '--literal-pathspecs', 'status', '--porcelain', '--', ...inside]);
+  const seen = await sandbox.mustAgent(['git', '--literal-pathspecs', 'status', '--porcelain', '--', ...paths]);
   if (seen) throw new Error(`Crew could commit a file that factory.yml lists under files. Take it out of git and ignore it:\n${seen}`);
 }
 

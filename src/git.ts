@@ -75,8 +75,8 @@ export class SourceRepo {
 // Passed in the environment, so the token reaches neither the process list nor the clone's config.
 function remoteEnv(url: string): Record<string, string> {
   const token = process.env.FACTORY_ADO_TOKEN;
-  // Git gives up on a server that sends nothing for a minute.
-  const env = { GIT_TERMINAL_PROMPT: '0', GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '60' };
+  // Git gives up on a server that sends nothing for five minutes.
+  const env = { GIT_TERMINAL_PROMPT: '0', GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '300' };
   if (!token || !URL.canParse(url) || !isAzureHost(new URL(url))) return env;
   return {
     ...env,

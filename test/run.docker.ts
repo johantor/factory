@@ -94,7 +94,8 @@ test('runs', concurrency, async (t) => {
       assert.equal(first.result.outcome, 'blocked');
       const continues = { fromRunDir: first.runDir, branch: first.result.branch, answers: [{ question: 'Which colour?', answer: 'blue' }] };
       const [{ result }, again] = await Promise.all([
-        runOnce('answered', config(), { continues }),
+        // The page changes a file that the branch changed too.
+        runOnce('answered', config('pages: [/dirty]'), { continues }),
         runOnce('blocked-again', config(), { continues }),
       ]);
       // It names no branch, and the next run still needs the commits.
@@ -112,7 +113,11 @@ test('runs', concurrency, async (t) => {
     }),
     t.test('a file that would land in a folder stops the run', async () => {
       const { result } = await runOnce('folder', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '.claude/' }] });
-      assert.match(result.reason, /is a folder in the repository/);
+      assert.match(result.reason, /"\.claude" is a folder in the repository/);
+    }),
+    t.test('a file for a folder outside the repository is copied', async () => {
+      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/home/agent/' }] });
+      assert.equal(result.outcome, 'go', result.reason);
     }),
     t.test('a listed file that git sees stops the run', async () => {
       const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });

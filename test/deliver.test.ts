@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, mock, test } from 'node:test';
@@ -104,6 +104,22 @@ test('a branch name that is taken gets a suffix, and the taken branch stays as i
   await run.send();
   assert.equal(created[0]!.sourceRefName, 'refs/heads/factory/feat/date-1234abcd');
   assert.equal(run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date'), before);
+});
+
+test('the token and the time limit reach git by its environment only', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-'));
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\necho "$@" > ${dir}/args\nenv > ${dir}/env\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path}`;
+  try {
+    await SourceRepo.clone('https://dev.azure.com/acme/Site/_git/Web', 'main', dir);
+  } finally {
+    process.env.PATH = path;
+  }
+  const env = readFileSync(join(dir, 'env'), 'utf8');
+  assert.match(env, /GIT_CONFIG_VALUE_0=Authorization: Basic /);
+  assert.match(env, /GIT_HTTP_LOW_SPEED_TIME=300/);
+  assert.doesNotMatch(readFileSync(join(dir, 'args'), 'utf8'), /Basic|secret/);
 });
 
 test('never pushes to the base branch', async () => {
