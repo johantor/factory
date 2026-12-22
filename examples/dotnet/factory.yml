@@ -25,6 +25,16 @@ services:
     # the backup came from Windows).
     prepare: /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "CREATE DATABASE Site"
 
+# Settings that are not in git, such as appsettings.user.json: put a copy for the factory beside this
+# file, with this run's database and test keys only, since crew can read it. If your site loads it
+# last, its connection string wins over the one in env below.
+# files:
+#   - { from: appsettings.user.json, to: src/Site/appsettings.user.json }
+
+# Names of variables to hand over from the terminal that runs the factory, such as a read-only
+# token for a private package feed.
+# secrets: [FEED_TOKEN]
+
 env:
   ASPNETCORE_ENVIRONMENT: Development
   ConnectionStrings__EPiServerDB: Server=db;Database=Site;User Id=sa;Password=Factory-only-1;Encrypt=False

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseConfig, type Config } from '../src/config.ts';
-import { run } from '../src/run.ts';
+import { run, type Continuation } from '../src/run.ts';
 
 const site = new URL('./site/', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'factory-docker-'));
@@ -34,16 +34,17 @@ services:
     image: nginx:alpine
     prepare: printf prepared > /usr/share/nginx/html/index.html
 env: { HOST_PORT: "${hostPort}" }
+secrets: [FEED_TOKEN]
 files:
   - { from: ${dir}/data.txt, to: seed/data.txt }
 ${extra}`, dir);
 }
 
-async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number } = {}) {
+async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation } = {}) {
   const id = `factory-test-${name}-${process.pid}`;
   const runDir = join(dir, name);
   const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : new AbortController().signal;
-  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, log: () => {}, signal });
+  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, continues: options.continues, log: () => {}, signal });
   const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' })
     + execFileSync('docker', ['network', 'ls', '-q', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' });
   assert.equal(left, '', 'containers or networks were left behind');
@@ -58,6 +59,7 @@ before(async () => {
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
   process.env.FACTORY_ADO_TOKEN = 'must-stay-outside';
   process.env.ANTHROPIC_API_KEY = 'test-key';
+  process.env.FEED_TOKEN = 'feed';
   mkdirSync(join(repo, '.claude'), { recursive: true });
   cpSync(`${site}crew.md`, join(repo, '.claude/crew.md'));
   cpSync(`${site}server.mjs`, join(repo, 'server.mjs'));
@@ -72,7 +74,7 @@ test('runs', concurrency, async (t) => {
     t.test('go: brings the commits, the plan and the result out, and keeps the rest in', async () => {
       const { result, runDir } = await runOnce('go', config('pages: [/]'));
       assert.equal(result.outcome, 'go', result.reason);
-      assert.equal(result.reason, 'claude-token no-remote files service proxy-refused no-direct-route');
+      assert.equal(result.reason, 'claude-token secret no-remote files service proxy-refused no-direct-route');
       assert.match(result.commits.join(), /^\w+ feat: show the date$/);
       assert.match(result.stat, /server\.mjs/);
       assert.deepEqual(result.refusedRequests, ['refused example.com:443']);
@@ -83,9 +85,48 @@ test('runs', concurrency, async (t) => {
     }),
     t.test('blocked: reported without a branch, on the API key alone when the repo asks for it', async () => {
       const { result } = await runOnce('blocked', config('claudeLogin: api-key'));
-      assert.match(result.reason, /^api-key no-remote/);
+      assert.match(result.reason, /^api-key secret no-remote/);
       assert.equal(result.outcome, 'blocked');
       assert.equal(result.branch, undefined);
+    }),
+    t.test('a question: the answered run goes on from the same branch and plan', async () => {
+      const first = await runOnce('question', config());
+      assert.equal(first.result.outcome, 'blocked');
+      const continues = { fromRunDir: first.runDir, branch: first.result.branch, answers: [{ question: 'Which colour?', answer: 'blue' }] };
+      const [{ result }, again] = await Promise.all([
+        // The page changes a file that the branch changed too.
+        runOnce('answered', config('pages: [/dirty]'), { continues }),
+        runOnce('blocked-again', config(), { continues }),
+      ]);
+      // It names no branch, and the next run still needs the commits.
+      assert.equal(again.result.outcome, 'blocked', again.result.reason);
+      assert.equal(again.result.branch, 'feat/date');
+      assert.equal(again.result.commits.length, 1);
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.match(result.reason, /continued$/);
+      assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue', 'feat: show the date']);
+    }),
+    t.test('a question before the first commit names no branch', async () => {
+      const { result } = await runOnce('early-question', config());
+      assert.equal(result.outcome, 'blocked', result.reason);
+      assert.equal(result.branch, undefined);
+    }),
+    t.test('a file that would land in a folder stops the run', async () => {
+      const { result } = await runOnce('folder', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '.claude/' }] });
+      assert.match(result.reason, /"\.claude" is a folder in the repository/);
+    }),
+    t.test('a file for a folder outside the repository is copied', async () => {
+      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/home/agent/' }] });
+      assert.equal(result.outcome, 'go', result.reason);
+    }),
+    t.test('a listed file that git sees stops the run', async () => {
+      const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });
+      assert.equal(result.outcome, 'failed');
+      assert.match(result.reason, /Crew could commit a file.*\n.*server\.mjs/s);
+    }),
+    t.test('a crash of Claude is reported in its own words', async () => {
+      const { result } = await runOnce('crash', config());
+      assert.equal(result.reason, 'Claude ended without a result\nInvalid login');
     }),
     t.test('go without commits: failed', async () => {
       const { result } = await runOnce('no-commits', config());

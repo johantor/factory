@@ -73,6 +73,8 @@ export class Sandbox {
   }
 
   private async startAgent(config: Config): Promise<void> {
+    const missing = config.secrets.filter((name) => !process.env[name]);
+    if (missing.length) throw new Error(`Set ${missing.join(', ')}: factory.yml lists it under secrets`);
     const noProxy = ['localhost', '127.0.0.1', '::1', ...config.services.map((service) => service.name)].join(',');
     const env = {
       ...config.env,
@@ -84,7 +86,8 @@ export class Sandbox {
       // For the root `chown` in copyToAgent. The agent user holds no capability and cannot gain one.
       '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE',
       '--memory', config.limits.memory, '--shm-size', '1g',
-      ...envArgs(env), this.id, 'sleep', 'infinity',
+      // Names only: Docker reads the values from this process, so they stay out of the process list.
+      ...envArgs(env), ...config.secrets.flatMap((name) => ['-e', name]), this.id, 'sleep', 'infinity',
     );
   }
 

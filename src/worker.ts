@@ -1,7 +1,10 @@
-import type { Item, Queue } from './queue.ts';
+import type { Delivery } from './deliver.ts';
+import { QueueError, type Item, type Queue } from './queue.ts';
 import type { RunResult } from './run.ts';
 
 export type RunItem = (item: Item, signal: AbortSignal) => Promise<RunResult>;
+/** What happens with a run's result: a pull request, or a question on the work item. */
+export type DeliverItem = (item: Item, result: RunResult, approved: boolean) => Promise<Delivery | undefined>;
 
 interface Current {
   abort: AbortController;
@@ -13,12 +16,14 @@ interface Current {
 export class Worker {
   private readonly queue: Queue;
   private readonly runItem: RunItem;
+  private readonly deliverItem: DeliverItem;
   private readonly current = new Map<string, Current>();
   private closing = false;
 
-  constructor(queue: Queue, runItem: RunItem) {
+  constructor(queue: Queue, runItem: RunItem, deliverItem: DeliverItem = async () => undefined) {
     this.queue = queue;
     this.runItem = runItem;
+    this.deliverItem = deliverItem;
   }
 
   /** Starts items while there is room. Call it after every change to the queue. */
@@ -42,6 +47,16 @@ export class Worker {
     run.abort.abort();
   }
 
+  /** Delivers a finished item that was held or that failed to go out. */
+  async deliver(id: string): Promise<void> {
+    const item = this.queue.get(id);
+    const state = item.delivery?.state;
+    if (state !== 'held' && state !== 'failed') throw new QueueError('There is nothing to send, or it is on its way');
+    this.queue.setDelivery(id, { state: 'sending' });
+    // Only a held item was looked at: a failed one may never have reached the check that holds it.
+    await this.send(item, state === 'held');
+  }
+
   /** Stops the current runs, waits for their cleanup, and leaves their items in the queue. */
   async close(): Promise<void> {
     this.closing = true;
@@ -61,7 +76,23 @@ export class Worker {
       this.queue.interrupted(item.id);
       return;
     }
-    this.queue.finish(item.id, result, { pause: result.outcome === 'failed' && !run.stoppedByUser });
+    if (result.outcome === 'failed') {
+      this.queue.finish(item.id, result, { pause: !run.stoppedByUser });
+      return;
+    }
+    // On disk before anything is sent, so a crash from here on never repeats the run.
+    this.queue.finish(item.id, result, { delivery: { state: 'sending' }, pause: false });
+    await this.send(item, false);
+  }
+
+  private async send(item: Item, approved: boolean): Promise<void> {
+    let delivery: Delivery | undefined;
+    try {
+      delivery = await this.deliverItem(item, item.result!, approved);
+    } catch (error) {
+      delivery = { state: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+    this.queue.setDelivery(item.id, delivery);
   }
 }
 

@@ -27,4 +27,6 @@ jobs:
             exit 0
           fi
           scripts/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+          # Not this push's commit: a later merge can get here first.
+          commit="$(git log -1 --format=%H -G'^  "version":' -- package.json)"
+          gh release create "v$version" --target "$commit" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"

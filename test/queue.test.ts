@@ -136,6 +136,90 @@ test('an error before the run starts is that item\'s result', async () => {
   assert.equal(queue.get(id).result?.reason, 'no token');
 });
 
+test('an answer puts a blocked item first in line, with every answer so far', async () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const { id } = queue.add(task('A'));
+  assert.throws(() => queue.answer(id, 'x'), /no open question/);
+  const ask = (reason: string) => {
+    queue.take();
+    queue.finish(id, { ...result('blocked'), reason, branch: 'feat/a' }, { pause: false });
+    return queue.get(id).runId;
+  };
+  ask('Colour?');
+  queue.add(task('B'));
+  queue.answer(id, 'Blue');
+  const secondRun = ask('Size?');
+  queue.setDelivery(id, { state: 'sending' });
+  assert.throws(() => queue.answer(id, 'Large'), /Wait until the question/);
+  queue.setDelivery(id, { state: 'failed', message: 'x' });
+  queue.answer(id, 'Large');
+  assert.equal(queue.get(id).delivery, undefined);
+  assert.deepEqual(titles(new Queue(file)), ['A queued', 'B queued']);
+  assert.deepEqual(new Queue(file).get(id).continues, {
+    runId: secondRun, branch: 'feat/a',
+    answers: [{ question: 'Colour?', answer: 'Blue' }, { question: 'Size?', answer: 'Large' }],
+  });
+});
+
+test('a held result is approved by a person, one try at a time', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  const calls: boolean[] = [];
+  const worker = new Worker(queue, async () => result('go'), async (_, __, approved) => {
+    calls.push(approved);
+    return approved ? { state: 'opened', url: 'https://x' } : { state: 'held', message: 'look' };
+  });
+  worker.wake();
+  await settle();
+  assert.equal(queue.get(id).delivery?.state, 'held');
+  const first = worker.deliver(id);
+  assert.throws(() => queue.remove(id), /Wait until this is sent/);
+  await assert.rejects(worker.deliver(id), /on its way/);
+  await first;
+  assert.equal(queue.get(id).delivery?.state, 'opened');
+  await assert.rejects(worker.deliver(id), /nothing to send/);
+  assert.deepEqual(calls, [false, true]);
+});
+
+test('a failed run has nothing to send', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  new Worker(queue, async () => result('failed'), () => { throw new Error('must not be called'); }).wake();
+  await settle();
+  assert.equal(queue.get(id).status, 'finished');
+  assert.equal(queue.get(id).delivery, undefined);
+});
+
+test('a second try after a failure is not an approval', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  const calls: boolean[] = [];
+  const worker = new Worker(queue, async () => result('go'), async (_, __, approved) => {
+    calls.push(approved);
+    if (calls.length === 1) throw new Error('no token');
+    return { state: 'held', message: 'look' };
+  });
+  worker.wake();
+  await settle();
+  assert.deepEqual(queue.get(id).delivery, { state: 'failed', message: 'no token' });
+  await worker.deliver(id);
+  assert.equal(queue.get(id).delivery?.state, 'held');
+  assert.deepEqual(calls, [false, false]);
+});
+
+test('a crash while sending keeps the result, and it can be sent again', async () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const { id } = queue.add(task('A'));
+  new Worker(queue, async () => result('go'), () => new Promise(() => {})).wake();
+  await settle();
+  const restarted = new Queue(file).get(id);
+  assert.equal(restarted.status, 'finished');
+  assert.equal(restarted.result?.outcome, 'go');
+  assert.equal(restarted.delivery?.state, 'failed');
+});
+
 test('closing the factory puts the run back in its place', async () => {
   const file = newFile();
   const queue = new Queue(file);
