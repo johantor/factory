@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- `examples/node`: a Node service with Postgres. It needed no change to the factory's code.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

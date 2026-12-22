@@ -1,14 +1,14 @@
 // Runs the factory against real containers, with a stand-in for Claude. Needs Docker.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { parseConfig, type Config } from '../src/config.ts';
+import { loadConfig, parseConfig, type Config } from '../src/config.ts';
 import { SourceRepo } from '../src/git.ts';
 import { run, type Continuation } from '../src/run.ts';
 
@@ -39,6 +39,21 @@ secrets: [FEED_TOKEN]
 files:
   - { from: ${dir}/data.txt, to: seed/data.txt }
 ${extra}`, dir);
+}
+
+/** A service on another Node than the base image's, whose only page asks the database. */
+function nodeRepo(): string {
+  const path = join(dir, 'node-repo');
+  git('clone', '-q', repo, path);
+  writeFileSync(join(path, 'server.mjs'), `import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+createServer((_, response) => {
+  const answer = execFileSync('psql', [process.env.DATABASE_URL, '-Atc', 'SELECT current_database()'], { encoding: 'utf8' });
+  response.writeHead(answer === 'api\\n' && process.version.startsWith('v26.') ? 200 : 500).end(answer);
+}).listen(3000);
+`);
+  execFileSync('git', ['-C', path, '-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qam', 'Ask the database']);
+  return path;
 }
 
 async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation; pullRequestBranch?: string } = {}) {
@@ -153,6 +168,16 @@ test('runs', concurrency, async (t) => {
       hand('commit', '-qm', 'fix: by hand again');
       hand('push', '-q');
       assert.match((await answer('round-question-b')).reason, /theirs before$/, 'the pull request wins');
+    }),
+    t.test('the Node example runs as it is, with its database', async () => {
+      const example = join(dir, 'node-example');
+      cpSync(new URL('../examples/node/', import.meta.url).pathname, example, { recursive: true });
+      cpSync(`${site}claude`, join(example, 'claude'));
+      const [standIn, real] = [readFileSync(`${site}Dockerfile`, 'utf8').replace('FROM factory-base\n', ''), join(example, 'Dockerfile')];
+      appendFileSync(real, standIn);
+      const { result } = await runOnce('node', { ...loadConfig(example), repo: nodeRepo() });
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.match(result.stat, /server\.mjs/);
     }),
     t.test('a question before the first commit names no branch', async () => {
       const { result } = await runOnce('early-question', config());

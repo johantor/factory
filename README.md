@@ -15,7 +15,7 @@ You need Docker 28 or later, git and Node 26 or later. The repository you point 
 ```bash
 npm install
 mkdir -p ~/.factory/repos
-cp -R examples/dotnet ~/.factory/repos/site   # then edit factory.yml
+cp -R examples/dotnet ~/.factory/repos/site   # or examples/node; then edit factory.yml
 
 export CLAUDE_CODE_OAUTH_TOKEN=…              # from `claude setup-token`
 export FACTORY_ADO_TOKEN=…                    # code: read and write, work items: read and write, build: read
