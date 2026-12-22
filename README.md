@@ -47,6 +47,19 @@ Give the factory an account of its own. With your token its pull requests count 
 stop you from approving them. On GitHub such an account has to be a member of the organization that owns the
 repositories, since a fine-grained token covers one owner. For a repository of your own account, use your own token.
 
+### Send a plan
+
+Planning goes best with a person there. When you planned something with crew in your own session, add its plan file
+under **Plan from crew** on the site, next to the text of the task. The factory builds that plan and does not plan
+again. It takes a plan only when every step is still `pending`, and it starts from `baseBranch` on the remote.
+
+From a script on the same computer:
+
+```bash
+jq -n --rawfile plan .crew/plans/plan-date.md '{repo: "site", brief: "Show the date", $plan}' |
+  curl --fail-with-body -H @<(printf 'Cookie: factory-key=%s\n' "$(cat ~/.factory/access-key)") -H "Origin: http://localhost:4700" --data @- http://localhost:4700/api/items
+```
+
 ### On GitHub
 
 Set `repo` to the `https://github.com/…` address. With `githubIssues: true` the work items are that repository's
@@ -57,7 +70,7 @@ issues, and `people` holds user names. `examples/node` shows it. This differs fr
 - A picture of the proof is a commit under `refs/factory/proof/`, on no branch. In a public repository everyone can see it.
 - Crew reads the text of an issue as it was typed, with what the page hides, such as an HTML comment. Look at it
   under **Edit** before you approve what a stranger wrote.
-- Every comment by a listed person counts, except an approving review. Only comments on a line can be resolved first.
+- Every comment by a listed person counts, except a review that approves or was dismissed. Only comments on a line can be resolved first.
 - Merging closes the issue only when `baseBranch` is the repository's default branch.
 - In a private repository on GitHub's free plan there are no drafts, so the title starts with `Draft:`.
 

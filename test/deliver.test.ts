@@ -196,12 +196,12 @@ test('proof that cannot be uploaded does not undo the pull request', async () =>
 });
 
 test('what crew says cannot load a picture, hide text or call a person', async () => {
-  const run = await finishedRun('a', { outcome: 'no-go', reason: '![x](https://evil.example/?t=1) <img src=x> _@anna_ @<1234> &#64;anna a < b', blocking: ['![y](https://evil.example)'] });
+  const run = await finishedRun('a', { outcome: 'no-go', reason: '![x](https://evil.example/?t=1) <img src=x> _@anna_ /@anna x@<1234> &#64;anna &commat;anna a@b.example a < b', blocking: ['![y](https://evil.example)'] });
   const created = azure();
   await run.send();
   const text = created[0]!.description as string;
-  assert.doesNotMatch(text, /!\[|<img|@anna|@<|&#/);
-  assert.match(text, /a < b/);
+  assert.doesNotMatch(text, /!\[|<img|@anna|@<|&#|&commat/);
+  assert.match(text, /a@b\.example a < b/);
 });
 
 test('a later round whose comment is refused can be sent again', async () => {

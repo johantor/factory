@@ -85,7 +85,7 @@ function steps(item) {
   if (!list.length) return undefined;
   return el('ul', { className: 'steps' }, ...list.map((step) => el('li', {},
     el('span', { textContent: step.id }),
-    el('span', { className: step.status, textContent: STATUS[step.status] ?? step.status }))));
+    el('span', { className: step.status ?? 'pending', textContent: STATUS[step.status ?? 'pending'] ?? step.status }))));
 }
 
 function meta(item, ...parts) {
@@ -102,6 +102,7 @@ function runningCard(item) {
     steps(item),
     fold(item, 'What crew is doing', item.progress?.activity.join('\n\n')),
     fold(item, 'Task', item.brief),
+    fold(item, 'Plan', item.plan),
     el('div', { className: 'actions' }, button('Stop', item, post(item, 'stop'))));
 }
 
@@ -118,7 +119,7 @@ function queuedCard(item, index, all) {
   }));
   return el('li', {}, el('article', {},
     el('h3', { textContent: item.title }),
-    meta(item, item.fed && 'from the query', item.continues && (item.continues.answers.length ? 'continues after your answer' : 'works through feedback on its pull request'), item.interruptions && `cut off ${item.interruptions}×, starts over`),
+    meta(item, item.fed && 'from the query', item.plan && 'with a plan', item.continues && (item.continues.answers.length ? 'continues after your answer' : 'works through feedback on its pull request'), item.interruptions && `cut off ${item.interruptions}×, starts over`),
     el('div', { className: 'actions' }, up, down, edit,
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`)))));
 }
@@ -169,6 +170,7 @@ function finishedCard(item) {
     fold(item, 'Network requests that did not get out', result.refusedRequests.join('\n')),
     fold(item, 'Log', [...item.progress.log, '', `Folder: ${item.runDir}`].join('\n').trim()),
     fold(item, 'Task', item.brief),
+    fold(item, 'Plan', item.plan),
     el('div', { className: 'actions' },
       result.outcome === 'blocked' && answerButton(item),
       canSend && button(item.delivery.state === 'failed' ? 'Try to send it again' : item.pullRequest ? 'Push to the pull request' : 'Push and open pull request', item, post(item, 'deliver')),
@@ -254,9 +256,10 @@ $('fetch').addEventListener('click', () => act($('fetch'), async () => {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   act(form.querySelector('.primary'), async () => {
-    await api('POST', '/api/items', { repo: form.repo.value, workItem: form.workItem.value, brief: form.brief.value });
+    await api('POST', '/api/items', { repo: form.repo.value, workItem: form.workItem.value, brief: form.brief.value, plan: form.plan.value });
     form.workItem.value = '';
     form.brief.value = '';
+    form.plan.value = '';
   });
 });
 

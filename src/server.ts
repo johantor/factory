@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { accessCookie, hasAccess, isKey, isSameOrigin } from './access.ts';
 import type { Feed } from './feed.ts';
 import { proofType } from './proof.ts';
-import { readProgress } from './progress.ts';
+import { parseSteps, readProgress } from './progress.ts';
 import { MAX_PARALLEL, QueueError, type Queue } from './queue.ts';
 import type { Worker } from './worker.ts';
 
@@ -97,7 +97,9 @@ async function change(options: SiteOptions, route: string, body: Body): Promise<
   if (route === 'POST /api/items') {
     const workItem = body.workItem ? text(body, 'workItem') : undefined;
     if (workItem && !/^\d+$/.test(workItem)) throw new BadRequest('A work item ID is a number');
-    return queue.add({ repo: repo(options, body), workItem, brief: text(body, 'brief') });
+    const plan = body.plan ? text(body, 'plan') : undefined;
+    if (plan) checkPlan(plan);
+    return queue.add({ repo: repo(options, body), workItem, brief: text(body, 'brief'), plan });
   }
   if (route === 'POST /api/feed') return await options.feed.check(), {};
   if (route === 'POST /api/parallel') return queue.setParallel(Number(body.parallel)), {};
@@ -124,6 +126,14 @@ function text(body: Body, key: string): string {
   const value = body[key];
   if (typeof value !== 'string' || !value.trim()) throw new BadRequest(`${key} is empty`);
   return value.trim();
+}
+
+/** The run starts from the base branch, so a step that was built somewhere else would be missing. */
+function checkPlan(plan: string): void {
+  const steps = parseSteps(plan);
+  if (!steps.length) throw new BadRequest('This is not a plan from crew: it has no steps with an id');
+  const begun = steps.find(({ status }) => status !== 'pending');
+  if (begun) throw new BadRequest(`Step ${begun.id} ${begun.status ? `is ${begun.status}` : 'has no line with its status'}. Only a plan that nobody started on can be sent`);
 }
 
 function repo(options: SiteOptions, body: Body): string {

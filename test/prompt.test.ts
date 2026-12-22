@@ -19,3 +19,7 @@ test('feedback comes in as data, one block each', () => {
   assert.match(prompt, /never change the ones that are there/);
   assert.doesNotMatch(prompt, /earlier run that stopped with a question/);
 });
+
+test('a plan that was sent is built and not made again', () => {
+  assert.match(buildPrompt('Do it', 'main', undefined, '/work/.crew/plans/plan-date.md'), /`\/work\/\.crew\/plans\/plan-date\.md`\. Build that plan/);
+});

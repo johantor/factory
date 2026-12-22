@@ -63,6 +63,13 @@ test('another site cannot change anything, even with the cookie', async () => {
   assert.equal(queue.items.length, 0);
 });
 
+test('takes a plan with an item', async () => {
+  const plan = 'feature: date\n\n- id: a\n  status: pending\n  acceptance:\n  - status: 404 for an unknown id';
+  const { id } = await (await send('POST', '/api/items', { repo: 'site', brief: 'A', plan })).json();
+  assert.equal(queue.get(id).plan, plan);
+  queue.remove(id);
+});
+
 test('adds, edits, orders and removes items', async () => {
   const add = async (brief: string) => (await (await send('POST', '/api/items', { repo: 'site', brief })).json()).id;
   const [a, b] = [await add('A'), await add('B')];
@@ -114,6 +121,9 @@ test('refuses bad input with a message', async () => {
     [{ repo: '../etc', brief: 'x' }, /no repository named/],
     [{ repo: 'site', brief: ' ' }, /brief is empty/],
     [{ repo: 'site', brief: 'x', workItem: '1/2' }, /is a number/],
+    [{ repo: 'site', brief: 'x', plan: 'Do it' }, /has no steps/],
+    [{ repo: 'site', brief: 'x', plan: '- id: a\n  status: pending\n- id: b\n  status: done' }, /Step b is done/],
+    [{ repo: 'site', brief: 'x', plan: '- id: a, status: done, worker: backend' }, /has no line with its status/],
   ] as const) {
     const response = await send('POST', '/api/items', body);
     assert.equal(response.status, 400);
@@ -149,7 +159,7 @@ test('shows a run while its files are half-written', async () => {
   const { items } = await (await send('GET', '/api/state')).json();
   assert.equal(items[0].id, id);
   assert.equal(items[0].status, 'running');
-  assert.deepEqual(items[0].progress, { steps: [{ id: 'view', status: 'in-pro' }], log: [], activity: ['Planning'] });
+  assert.deepEqual(items[0].progress, { steps: [{ id: 'view' }], log: [], activity: ['Planning'] });
 });
 
 test('reads the steps from the shapes a plan takes', () => {
