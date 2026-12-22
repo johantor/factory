@@ -3,6 +3,21 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- A finished run opens a pull request in Azure Repos, linked to its work item: a draft on `no-go` or a skipped check.
+- A change to a pipeline file waits for a person before anything is pushed.
+- Answer a blocked run's question on the site, and the run goes on from its branch and plan.
+- `secrets` in `factory.yml`: variables to hand to the run by name.
+
+### Changed
+
+- `FACTORY_ADO_TOKEN` needs write access to code and work items.
+- Files under `files` stay out of crew's commits; a run stops when git tracks one.
+- When Claude crashes, the site shows its error text.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

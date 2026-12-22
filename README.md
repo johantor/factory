@@ -119,7 +119,7 @@ limits. The service containers (`services`) are not restricted beyond the networ
 then:
 
 ```bash
-git fetch --tags && git checkout v0.2.0   # the version you want
+git fetch --tags && git checkout v0.3.0   # the version you want
 npm install
 ```
 
@@ -133,7 +133,7 @@ The queue and the run folders are in `~/.factory`, so they stay.
 
 ## Develop
 
-Changes go to `main` through a pull request.
+`AGENTS.md` holds the rules for a change.
 
 
 ```bash

@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+# One at a time: two quick merges would otherwise both release the same version.
+concurrency: release
+
 permissions: {}
 
 jobs:
