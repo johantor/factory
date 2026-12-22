@@ -111,17 +111,28 @@ test('leaves an item that someone else changed last, and says so', async () => {
   const { feed, boards, ids } = setUp([7, 8], { 7: 'eve@evil.example' });
   await feed.check();
   assert.deepEqual(ids(), ['8']);
-  assert.match(feed.status[0]!.problem!, /7 \(eve@evil\.example\)/);
+  assert.match(feed.status[0]!.problem!, /7 was not taken: eve@evil\.example/);
   boards.changedBy = {};
   await feed.check();
   assert.deepEqual(ids(), ['8', '7']);
   assert.equal(feed.status[0]!.problem, undefined);
 });
 
+test('one item that cannot be read does not hold up the rest', async () => {
+  const { feed, ids } = setUp([1, 2]);
+  const answer = globalThis.fetch;
+  mock.method(globalThis, 'fetch', async (url: string) =>
+    url.includes('/workitems/1?') ? Response.json({ message: 'No access' }, { status: 404 }) : answer(url));
+  await feed.check();
+  assert.deepEqual(ids(), ['2']);
+  assert.match(feed.status[0]!.problem!, /^1 was not taken\. .*No access/);
+});
+
 test('keeps ten waiting at most, and refuses a query that finds too much', async () => {
   const { feed, boards, ids } = setUp(Array.from({ length: 30 }, (_, index) => index + 1));
   await feed.check();
   assert.equal(ids().length, 10);
+  assert.match(feed.status[0]!.problem!, /10 items are waiting/);
   boards.found = Array.from({ length: 201 }, (_, index) => index + 1);
   await feed.check();
   assert.equal(ids().length, 10);

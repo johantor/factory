@@ -158,8 +158,6 @@ function draw(state) {
 
   fill('running', running.map(runningCard), state.paused ? 'The queue is paused.' : 'Nothing is running.');
   fill('queue', queued.map(queuedCard), 'The queue is empty.');
-  $('feeds').replaceChildren(...state.feeds.map(feedLine));
-  $('check').hidden = !state.feeds.length;
   fill('finished', finished.map(finishedCard), 'Nothing has finished yet.');
 
   $('summary').textContent = `${state.paused ? 'Paused' : running.length ? `${running.length} running` : 'Idle'}, ${queued.length} in the queue`;
@@ -179,7 +177,9 @@ function draw(state) {
 
 async function refresh() {
   try {
-    const state = await api('GET', '/api/state');
+    const { feeds, ...state } = await api('GET', '/api/state');
+    $('feeds').replaceChildren(...feeds.map(feedLine));
+    $('check').hidden = !feeds.length;
     const text = JSON.stringify(state);
     // An unchanged page is left alone, so a refresh does not take the focus or a text selection.
     if (text !== drawn) draw(state);

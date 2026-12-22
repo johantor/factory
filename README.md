@@ -43,8 +43,9 @@ An item is taken only when someone under `people` was the last to change it. Any
 priority too: it approves the whole text as it is then, whoever wrote it. A later edit does not reach a run
 that is already queued. Do not list the factory's own identity.
 
-Each item is taken once, until it leaves the query and comes back. At most 10 items per repository wait in the
-queue; the rest stays in the board. A query that finds more than 200 items is an error, and nothing is taken.
+Each item is taken once. To run it again, take it out of the query after its run has finished, and put it
+back after the next check. At most 10 items per repository wait in the queue; the rest stays in the board.
+A query that finds more than 200 items is an error, and nothing is taken.
 
 ## What happens with the result
 

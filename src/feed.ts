@@ -51,19 +51,22 @@ export class Feed {
     for (const repo of this.options.repos()) {
       if (signal?.aborted) return;
       const checkedAt = new Date().toISOString();
+      const problems: string[] = [];
       try {
         const config = this.options.load(repo);
-        if (config.feed) status.push({ repo, checkedAt, problem: await this.fill(repo, config, config.feed.query, signal) });
+        if (!config.feed) continue;
+        await this.fill(repo, config, config.feed.query, problems, signal);
       } catch (error) {
-        status.push({ repo, checkedAt, problem: error instanceof Error ? error.message : String(error) });
+        problems.push((error as Error).message);
       }
+      status.push({ repo, checkedAt, problem: problems.join('\n') || undefined });
     }
     this.status = status;
     this.options.added();
   }
 
-  /** Returns what a person should look at, if anything. */
-  private async fill(repo: string, config: Config, query: string, signal?: AbortSignal): Promise<string | undefined> {
+  /** Adds what a person should look at to `problems`. */
+  private async fill(repo: string, config: Config, query: string, problems: string[], signal?: AbortSignal): Promise<void> {
     const { queue } = this.options;
     const tracker = trackerOf(config)!;
     const found = await tracker.query(query);
@@ -71,16 +74,20 @@ export class Feed {
     // An item that left the query and comes back is work again.
     queue.keepFed(repo, found);
 
-    const refused: string[] = [];
     for (const id of found) {
       if (queue.wasFed(repo, id)) continue;
-      if (signal?.aborted || queue.waiting(repo) >= MAX_WAITING) break;
-      const { brief, changedBy } = await tracker.read(id);
+      if (signal?.aborted) return;
+      if (queue.waiting(repo) >= MAX_WAITING) {
+        problems.push(`${MAX_WAITING} items are waiting, so the rest of the query was not looked at`);
+        return;
+      }
+      const item = await tracker.read(id).catch((error: Error) => void problems.push(`${id} was not taken. ${error.message}`));
+      if (!item) continue;
+      const { brief, changedBy } = item;
       // A person can have added it by hand while it was being read.
       if (queue.wasFed(repo, id)) continue;
       if (config.people.includes(changedBy.toLowerCase())) queue.add({ repo, workItem: id, brief, fed: true });
-      else refused.push(`${id} (${changedBy || 'unknown'})`);
+      else problems.push(`${id} was not taken: ${changedBy || 'an unknown person'} changed it last and is not under people`);
     }
-    return refused.length ? `Not taken, since someone who is not under people changed it last: ${refused.join(', ')}` : undefined;
   }
 }
