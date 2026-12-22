@@ -13,6 +13,8 @@ export interface Item {
   status: 'queued' | 'running' | 'finished';
   addedAt: string;
   finishedAt?: string;
+  /** A plan that a person made with crew and approved. */
+  plan?: string;
   /** Names the run's folder and containers. */
   runId?: string;
   /** Came from the repo's saved query. */
@@ -37,7 +39,7 @@ export interface PullRequest extends OpenedPullRequest {
   note?: string;
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'plan' | 'continues' | 'fed'>;
 
 interface State {
   paused: boolean;
@@ -153,10 +155,10 @@ export class Queue {
   /** Queues a finished item's brief again. The finished one stays as history, unless it has a pull request to go on with. */
   retry(id: string): Item {
     const item = this.get(id);
-    const { repo, workItem, brief, continues, pullRequest, status, delivery } = item;
+    const { repo, workItem, brief, plan, continues, pullRequest, status, delivery } = item;
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    if (!pullRequest) return this.add({ repo, workItem, brief, continues });
-    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief });
+    if (!pullRequest) return this.add({ repo, workItem, brief, plan, continues });
+    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief, plan });
     // An unfinished round stays on its own item: two items must not work on one pull request.
     if (delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
     this.goOn(item, continues);

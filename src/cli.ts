@@ -92,7 +92,7 @@ const runItem: RunItem = (item, signal) => {
   checkLogin(config);
   console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
   const continues = item.continues && { ...item.continues, fromRunDir: runDir(item.continues.runId) };
-  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, pullRequestBranch: item.pullRequest?.branch, log: () => {}, signal });
+  return run({ id: item.runId!, config, brief: item.brief, plan: item.plan, runDir: runDir(item.runId!), continues, pullRequestBranch: item.pullRequest?.branch, log: () => {}, signal });
 };
 
 const deliverItem: DeliverItem = async (item, result, approved) => {

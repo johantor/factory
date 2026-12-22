@@ -47,6 +47,19 @@ Give the factory an account of its own. With your token its pull requests count 
 stop you from approving them. On GitHub such an account has to be a member of the organization that owns the
 repositories, since a fine-grained token covers one owner. For a repository of your own account, use your own token.
 
+### Send a plan
+
+Planning goes best with a person there. When you planned something with crew in your own session, add its plan file
+under **Plan from crew** on the site, next to the text of the task. The factory builds that plan and does not plan
+again. It takes a plan only when every step is still `pending`, and it starts from `baseBranch` on the remote.
+
+From a script, with the key from `~/.factory/access-key`:
+
+```bash
+jq -n --rawfile plan .crew/plans/plan-date.md '{repo: "site", brief: "Show the date", $plan}' |
+  curl --fail-with-body -b "factory-key=$FACTORY_KEY" -H "Origin: http://localhost:4700" --data @- http://localhost:4700/api/items
+```
+
 ### On GitHub
 
 Set `repo` to the `https://github.com/…` address. With `githubIssues: true` the work items are that repository's

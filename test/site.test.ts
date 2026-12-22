@@ -63,6 +63,13 @@ test('another site cannot change anything, even with the cookie', async () => {
   assert.equal(queue.items.length, 0);
 });
 
+test('takes a plan with an item', async () => {
+  const plan = 'feature: date\n\n- id: a\n  status: pending';
+  const { id } = await (await send('POST', '/api/items', { repo: 'site', brief: 'A', plan })).json();
+  assert.equal(queue.get(id).plan, plan);
+  queue.remove(id);
+});
+
 test('adds, edits, orders and removes items', async () => {
   const add = async (brief: string) => (await (await send('POST', '/api/items', { repo: 'site', brief })).json()).id;
   const [a, b] = [await add('A'), await add('B')];
@@ -114,6 +121,8 @@ test('refuses bad input with a message', async () => {
     [{ repo: '../etc', brief: 'x' }, /no repository named/],
     [{ repo: 'site', brief: ' ' }, /brief is empty/],
     [{ repo: 'site', brief: 'x', workItem: '1/2' }, /is a number/],
+    [{ repo: 'site', brief: 'x', plan: 'Do it' }, /has no steps/],
+    [{ repo: 'site', brief: 'x', plan: '- id: a\n  status: pending\n- id: b\n  status: done' }, /Step b is done/],
   ] as const) {
     const response = await send('POST', '/api/items', body);
     assert.equal(response.status, 400);

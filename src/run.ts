@@ -42,6 +42,8 @@ export interface RunInput {
   config: Config;
   brief: string;
   runDir: string;
+  /** A plan that a person made with crew. Not used when the run continues another one, which has it already. */
+  plan?: string;
   continues?: Continuation;
   /** The branch of the pull request that an earlier round opened. */
   pullRequestBranch?: string;
@@ -114,10 +116,12 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
 
   await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   // After the page check: the branch can hold work that is half done.
+  let plan: string | undefined;
+  if (!input.continues && input.plan) plan = await placePlan(sandbox, input.plan, runDir);
   if (input.continues) await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
 
   log('Running crew');
-  const session = await runCrew(input, sandbox);
+  const session = await runCrew(input, sandbox, plan);
   result.usd = session.usd;
   if (!session.crew) throw new Error(session.error);
   const { outcome, reason, blocking, skippedChecks } = session.crew;
@@ -137,11 +141,14 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   if (input.pullRequestBranch) result.branch = branch;
   // Crew's word is not enough: otherwise a `go` has to come with commits.
   else if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
-  // After the commits: those must not be lost to a problem with the proof.
+  // After the commits, and without a word in the outcome: finished work must not be lost to a problem with its proof.
   if (session.crew.proof.length) {
     log('Collecting the proof');
     const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
-    result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log);
+    result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log).catch((error: Error) => {
+      log(`The proof could not be collected. ${error.message}`);
+      return undefined;
+    });
   }
   result.outcome = outcome;
 }
@@ -173,6 +180,16 @@ async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
   // Git ignores the list for a file it tracks, and for one that a .gitignore takes back in.
   const seen = await sandbox.mustAgent(['git', '--literal-pathspecs', 'status', '--porcelain', '--', ...paths]);
   if (seen) throw new Error(`Crew could commit a file that factory.yml lists under files. Take it out of git and ignore it:\n${seen}`);
+}
+
+/** Puts a plan where crew keeps its own, and returns its path. The site shows its steps from the run folder. */
+async function placePlan(sandbox: Sandbox, plan: string, runDir: string): Promise<string> {
+  const feature = /^[\s\-*#>`]*feature[*`]*:[\s*`]*([^`*\n]*)/m.exec(plan)?.[1] ?? '';
+  const name = `plan-${feature.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'sent'}.md`;
+  writeFileSync(join(runDir, name), `${plan}\n`);
+  const path = posix.join(await planDirectory(sandbox), name);
+  await sandbox.copyToAgent([{ from: join(runDir, name), to: path }]);
+  return path;
 }
 
 /** Brings back the branch, the plan and the proof of the run that this one continues. */
@@ -207,7 +224,7 @@ async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, h
   if (existsSync(proof)) await sandbox.copyToAgent(readdirSync(proof).map((name) => ({ from: join(proof, name), to: PROOF_DIR })));
 }
 
-async function runCrew(input: RunInput, sandbox: Sandbox) {
+async function runCrew(input: RunInput, sandbox: Sandbox, plan?: string) {
   const { id, config, runDir } = input;
   const events = join(runDir, 'events.jsonl');
   // Without the signal: after a stop or at the time limit, the plan is what is left to look at.
@@ -219,7 +236,7 @@ async function runCrew(input: RunInput, sandbox: Sandbox) {
   let stderr = '';
   try {
     const claude = await sandbox.agent(claudeCommand(config), {
-      input: buildPrompt(input.brief, config.baseBranch, input.continues),
+      input: buildPrompt(input.brief, config.baseBranch, input.continues, plan),
       // Never both: Claude Code would pick the API key, which is billed per token.
       passEnv: [CLAUDE_LOGINS[config.claudeLogin]],
       stdoutFile: events,
