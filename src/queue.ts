@@ -47,6 +47,10 @@ export class Queue {
     // A damaged file throws here: starting empty would overwrite what is left of the queue.
     const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
     this.state = { paused: false, parallel: 1, items: [], ...saved };
+    for (const item of this.state.items) {
+      if (item.delivery?.state !== 'sending') continue;
+      item.delivery = { state: 'failed', message: 'The factory stopped while it was sending this' };
+    }
   }
 
   get items(): readonly Item[] {
@@ -104,6 +108,7 @@ export class Queue {
   remove(id: string): void {
     const item = this.get(id);
     if (item.status === 'running') throw new QueueError('Stop the run before you remove it');
+    if (item.delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
     this.state.items.splice(this.state.items.indexOf(item), 1);
     this.save();
   }
@@ -120,6 +125,7 @@ export class Queue {
     const item = this.get(id);
     const { runId, result, continues } = item;
     if (item.status !== 'finished' || result?.outcome !== 'blocked' || !runId) throw new QueueError('This item has no open question');
+    if (item.delivery?.state === 'sending') throw new QueueError('Wait until the question is on the work item');
     item.continues = {
       runId,
       branch: result.branch,
@@ -127,6 +133,7 @@ export class Queue {
     };
     item.status = 'queued';
     item.result = undefined;
+    item.delivery = undefined;
     item.finishedAt = undefined;
     const { items } = this.state;
     items.splice(items.indexOf(item), 1);

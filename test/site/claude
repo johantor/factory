@@ -34,8 +34,8 @@ case "$prompt" in
   *scenario:hang*) commit; sleep 600 ;;
   *scenario:crash*) echo "Invalid login" >&2; exit 1 ;;
   *scenario:no-commits*) git branch "$branch" ;;
-  *'Answer: blue'*)
-    git checkout -q "$branch" && [ -f .crew/plans/plan-date.md ] && found+=(continued)
+  *'<answer>'*)
+    [ "$(git branch --show-current)" = "$branch" ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
     echo blue >>server.mjs && git commit -qam "feat: blue" ;;
   *scenario:question*) commit; outcome=blocked ;;
   *scenario:blocked*) outcome=blocked; branch= ;;

@@ -116,6 +116,7 @@ function answerButton(item) {
 
 function delivery({ delivery: sent }) {
   if (!sent) return undefined;
+  if (sent.state === 'sending') return el('p', { className: 'reason', textContent: 'Sending…' });
   if (sent.state !== 'opened') return el('p', { className: `reason ${sent.state}`, textContent: sent.message });
   const link = el('a', { href: sent.url, target: '_blank', rel: 'noreferrer', textContent: sent.draft ? 'Draft pull request' : 'Pull request' });
   return el('p', { className: 'reason' }, link);
@@ -140,7 +141,7 @@ function finishedCard(item) {
     fold(item, 'Task', item.brief),
     el('div', { className: 'actions' },
       result.outcome === 'blocked' && answerButton(item),
-      canSend && button(item.delivery.state === 'held' ? 'Push and open pull request' : 'Try the push again', item, post(item, 'deliver')),
+      canSend && button(item.delivery.state === 'held' ? 'Push and open pull request' : 'Try to send it again', item, post(item, 'deliver')),
       button('Run again', item, post(item, 'retry')),
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`))));
 }

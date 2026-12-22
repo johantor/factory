@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { loadAccessKey } from './access.ts';
 import { fetchBrief } from './azure-boards.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
-import { deliver, postQuestion } from './deliver.ts';
+import { deliver } from './deliver.ts';
 import { Queue } from './queue.ts';
 import { run, type RunResult } from './run.ts';
 import { Sandbox } from './sandbox.ts';
@@ -87,16 +87,8 @@ const runItem: RunItem = (item, signal) => {
 };
 
 const deliverItem: DeliverItem = async (item, result, approved) => {
-  try {
-    const config = loadConfig(join(REPOS, item.repo));
-    if (result.outcome === 'blocked' && item.workItem) await postQuestion(config, item.workItem, result.reason);
-    const { title, workItem } = item;
-    return await deliver({ config, result, runDir: runDir(item.runId!), title, workItem, approved });
-  } catch (error) {
-    // The question is on the site as well, so a comment that fails does not change the outcome.
-    console.error(`"${item.title}": ${error instanceof Error ? error.message : error}`);
-    return undefined;
-  }
+  const { repo, runId, title, workItem } = item;
+  return deliver({ config: loadConfig(join(REPOS, repo)), result, runDir: runDir(runId!), title, workItem, approved });
 };
 
 function lanAddresses(): string[] {

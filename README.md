@@ -50,19 +50,22 @@ A push can start a pipeline, and a pipeline can read secrets. So when crew chang
 pushed until you press the button. The factory does not see a pipeline file with another name, or a
 script that a pipeline calls: protect those with the pipeline's own permissions.
 
-The factory only creates branches. It never pushes to an existing one, and never completes a pull
+The factory only creates branches, all named `factory/…`. A pipeline that runs for every branch runs
+for these too. It never pushes to an existing one, and never completes a pull
 request. Give it an Azure DevOps identity of its own: with your token its pull requests count as
-yours, and a policy can then stop you from approving them. A repository outside Azure Repos keeps its commits
-in the run folder.
+yours, and a policy can then stop you from approving them. A repository without an
+`https://` address in Azure Repos keeps its commits in the run folder.
 
 ## Settings and secrets of a project
 
 - **Files that are not in git**, such as `appsettings.user.json`: list them under `files`. Put a copy for the
-  factory beside `factory.yml`, with test keys only. They are kept out of crew's commits.
+  factory beside `factory.yml`, with test keys only. They are kept out of crew's commits,
+  and a run does not start when git tracks one.
 - **Secrets**, such as a token for a private package feed: list the variable's name under `secrets`
-  and set it in the terminal that runs `start`. The value is not saved.
+  and set it in the terminal that runs `start`. The factory does not save the value.
 
-Crew can read all of these during a run.
+Crew can read all of these during a run. What it prints is saved in the run folder, and what it reports
+can reach the pull request, so hand over only keys you can replace.
 
 ## Without the site
 

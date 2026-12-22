@@ -158,7 +158,7 @@ test('an answer puts a blocked item first in line, with every answer so far', as
   });
 });
 
-test('delivers a result once it is approved, one try at a time', async () => {
+test('a held result is approved by a person, one try at a time', async () => {
   const queue = new Queue(newFile());
   const { id } = queue.add(task('A'));
   const calls: boolean[] = [];
@@ -170,11 +170,41 @@ test('delivers a result once it is approved, one try at a time', async () => {
   await settle();
   assert.equal(queue.get(id).delivery?.state, 'held');
   const first = worker.deliver(id);
-  await assert.rejects(worker.deliver(id), /already on its way/);
+  assert.throws(() => queue.remove(id), /Wait until this is sent/);
+  await assert.rejects(worker.deliver(id), /on its way/);
   await first;
   assert.equal(queue.get(id).delivery?.state, 'opened');
-  await assert.rejects(worker.deliver(id), /nothing to deliver/);
+  await assert.rejects(worker.deliver(id), /nothing to send/);
   assert.deepEqual(calls, [false, true]);
+});
+
+test('a second try after a failure is not an approval', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  const calls: boolean[] = [];
+  const worker = new Worker(queue, async () => result('go'), async (_, __, approved) => {
+    calls.push(approved);
+    if (calls.length === 1) throw new Error('no token');
+    return { state: 'held', message: 'look' };
+  });
+  worker.wake();
+  await settle();
+  assert.deepEqual(queue.get(id).delivery, { state: 'failed', message: 'no token' });
+  await worker.deliver(id);
+  assert.equal(queue.get(id).delivery?.state, 'held');
+  assert.deepEqual(calls, [false, false]);
+});
+
+test('a crash while sending keeps the result, and it can be sent again', async () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const { id } = queue.add(task('A'));
+  new Worker(queue, async () => result('go'), () => new Promise(() => {})).wake();
+  await settle();
+  const restarted = new Queue(file).get(id);
+  assert.equal(restarted.status, 'finished');
+  assert.equal(restarted.result?.outcome, 'go');
+  assert.equal(restarted.delivery?.state, 'failed');
 });
 
 test('closing the factory puts the run back in its place', async () => {

@@ -3,6 +3,7 @@ import { basicAuth, isAzureHost } from './azure-devops.ts';
 import { exec } from './exec.ts';
 
 const RESULT = 'refs/factory/result';
+const PUSH_LIMIT_MS = 10 * 60_000;
 
 /**
  * The factory's own copy of the repository: bare, and never written by the agent. The agent's
@@ -54,13 +55,14 @@ export class SourceRepo {
   async push(url: string, branch: string, suffix: string): Promise<string> {
     await this.git('check-ref-format', '--branch', branch);
     const result = await this.git('rev-parse', RESULT);
+    const remote = { env: remoteEnv(url), signal: AbortSignal.timeout(PUSH_LIMIT_MS) };
     for (const name of [branch, `${branch}-${suffix}`]) {
       const ref = `refs/heads/${name}`;
-      const listed = await exec('git', ['-C', this.dir, 'ls-remote', '--', url, ref], { env: remoteEnv(url) });
+      const listed = await exec('git', ['-C', this.dir, 'ls-remote', '--', url, ref], remote);
       const existing = listed.split('\n').find((line) => line.endsWith(`\t${ref}`))?.split('\t')[0];
       if (existing === result) return name;
       if (existing) continue;
-      await exec('git', ['-C', this.dir, 'push', '--quiet', '--', url, `${RESULT}:${ref}`], { env: remoteEnv(url) });
+      await exec('git', ['-C', this.dir, 'push', '--quiet', '--', url, `${RESULT}:${ref}`], remote);
       return name;
     }
     throw new Error(`The branches ${branch} and ${branch}-${suffix} already exist with other commits`);

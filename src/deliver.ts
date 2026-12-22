@@ -6,7 +6,7 @@ import type { RunResult } from './run.ts';
 
 export interface Delivery {
   /** `held` waits for a person to look before anything is pushed. */
-  state: 'opened' | 'held' | 'failed' | 'local';
+  state: 'sending' | 'opened' | 'held' | 'failed' | 'local';
   message?: string;
   url?: string;
   draft?: boolean;
@@ -25,16 +25,16 @@ export interface DeliverInput {
 // A push can start a pipeline, and a pipeline can read secrets that the run could not.
 const PIPELINE_FILES = /(^|\/)(azure-pipelines[^/]*\.ya?ml$|\.azure-?pipelines\/|\.azuredevops\/|\.github\/workflows\/)/i;
 
-/** Pushes the commits of a finished run and opens a pull request. Undefined when there is nothing to deliver. */
+/**
+ * Opens a pull request with a finished run's commits, or puts a blocked run's question on its work
+ * item. Undefined when there is nothing to show for it. Throws when it did not work.
+ */
 export async function deliver(input: DeliverInput, target = parseAzureRepo(input.config.repo)): Promise<Delivery | undefined> {
-  const { result } = input;
+  const { result, config, workItem } = input;
+  if (result.outcome === 'blocked' && workItem) await postQuestion(config, workItem, result.reason);
   if ((result.outcome !== 'go' && result.outcome !== 'no-go') || !result.branch || !result.commits.length) return undefined;
-  if (!target) return { state: 'local', message: 'The repository is not in Azure Repos, so the commits stay in the run folder' };
-  try {
-    return await push(input, result.branch, target);
-  } catch (error) {
-    return { state: 'failed', message: error instanceof Error ? error.message : String(error) };
-  }
+  if (!target) return { state: 'local', message: 'The repository has no HTTPS address in Azure Repos, so the commits stay in the run folder' };
+  return push(input, result.branch, target);
 }
 
 async function push(input: DeliverInput, branch: string, target: AzureRepo): Promise<Delivery> {
@@ -51,10 +51,8 @@ async function push(input: DeliverInput, branch: string, target: AzureRepo): Pro
     }
   }
 
-  const suffix = runDir.slice(-8);
-  // Crew names the branch. The base branch exists, so `push` would refuse it; this says why.
-  if (branch === config.baseBranch) throw new Error(`Crew committed on ${branch}, the base branch`);
-  const pushed = await source.push(config.repo, branch, suffix);
+  // Crew names the branch, and a name such as `release/1.0` can start a pipeline. The prefix stops that.
+  const pushed = await source.push(config.repo, `factory/${branch}`, runDir.slice(-8));
   const draft = result.outcome !== 'go' || result.skippedChecks.length > 0;
   const url = await openPullRequest(target, {
     branch: pushed, baseBranch: config.baseBranch, title, description: describe(result), draft, workItem,
@@ -74,8 +72,11 @@ function describe(result: RunResult): string {
 }
 
 /** Puts a blocked run's question on its work item. */
-export async function postQuestion(config: Config, workItem: string, question: string): Promise<void> {
+async function postQuestion(config: Config, workItem: string, question: string): Promise<void> {
   const token = process.env.FACTORY_ADO_TOKEN;
   if (!config.azureBoards || !token) return;
-  await addComment(config.azureBoards, workItem, `The factory needs an answer before it can go on:\n\n${question}\n\nAnswer it on the factory's site.`, token);
+  const text = `The factory needs an answer before it can go on:\n\n${question}\n\nAnswer it on the factory's site.`;
+  await addComment(config.azureBoards, workItem, text, token).catch((error: Error) => {
+    throw new Error(`The question is not on the work item. ${error.message}`);
+  });
 }

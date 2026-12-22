@@ -99,18 +99,22 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   log('Starting the containers');
   await sandbox.start(config);
   await checkOut(sandbox, bundle, config);
-  if (input.continues) await restore(sandbox, input.continues);
 
   if (config.pages.length) {
     log(`Checking ${config.pages.length} page(s) before crew starts`);
     log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
   }
 
+  // After the page check: the branch can hold work that is half done.
+  if (input.continues) await restore(sandbox, input.continues);
+
   log('Running crew');
   const session = await runCrew(input, sandbox);
   result.usd = session.usd;
   if (!session.crew) throw new Error(session.error);
-  const { outcome, branch, reason, blocking, skippedChecks } = session.crew;
+  const { outcome, reason, blocking, skippedChecks } = session.crew;
+  // A run that stops early may not name the branch it went on with, and the next one needs its commits.
+  const branch = session.crew.branch ?? input.continues?.branch;
   Object.assign(result, { reason, blocking, skippedChecks });
 
   if (branch) {
@@ -134,9 +138,18 @@ async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promi
     throw new Error(`${config.baseBranch} has no .claude/crew.md; run /crew:init in the repository and commit it`);
   }
   await sandbox.copyToAgent(config.files);
-  // Such a file can hold keys, so crew must not be able to commit it by accident.
-  const ignore = config.files.map(({ to }) => `/${posix.relative('/work', posix.resolve('/work', to))}\n`).join('');
-  await sandbox.agent(['tee', '-a', '.git/info/exclude'], { input: ignore });
+  await keepOutOfGit(sandbox, config.files.map(({ to }) => posix.relative('/work', posix.resolve('/work', to))));
+}
+
+/** Such files can hold keys, so crew must not be able to commit them by accident. */
+async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
+  const inside = paths.filter((path) => !path.startsWith('..'));
+  if (!inside.length) return;
+  const lines = inside.map((path) => `/${path.replace(/[\\*?[\]]/g, '\\$&')}\n`).join('');
+  await sandbox.agent(['tee', '-a', '.git/info/exclude'], { input: lines });
+  // Git ignores the list for a file it tracks, and for one that a .gitignore takes back in.
+  const seen = await sandbox.mustAgent(['git', '--literal-pathspecs', 'status', '--porcelain', '--', ...inside]);
+  if (seen) throw new Error(`Crew could commit a file that factory.yml lists under files. Take it out of git and ignore it:\n${seen}`);
 }
 
 /** Brings back the branch and the plan of the run that this one continues. */
@@ -145,6 +158,7 @@ async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation): 
   if (branch && existsSync(bundle)) {
     await sandbox.copyToAgent([{ from: bundle, to: '/tmp/result.bundle' }]);
     await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/result.bundle', `refs/factory/result:refs/heads/${branch}`]);
+    await sandbox.mustAgent(['git', 'checkout', '--quiet', branch, '--']);
   }
   const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
   const dir = await planDirectory(sandbox);

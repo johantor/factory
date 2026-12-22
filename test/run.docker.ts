@@ -99,6 +99,11 @@ test('runs', concurrency, async (t) => {
       assert.match(result.reason, /continued$/);
       assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue', 'feat: show the date']);
     }),
+    t.test('a listed file that git sees stops the run', async () => {
+      const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });
+      assert.equal(result.outcome, 'failed');
+      assert.match(result.reason, /Crew could commit a file.*\n.*server\.mjs/s);
+    }),
     t.test('a crash of Claude is reported in its own words', async () => {
       const { result } = await runOnce('crash', config());
       assert.equal(result.reason, 'Claude ended without a result\nInvalid login');

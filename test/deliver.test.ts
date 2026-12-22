@@ -64,8 +64,8 @@ test('go: pushes the branch and opens a pull request linked to the work item', a
   const created = azure();
   const delivery = await run.send();
   assert.deepEqual(delivery, { state: 'opened', draft: false, url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7' });
-  assert.deepEqual(run.branches(), ['feat/date', 'main']);
-  assert.equal(created[0]!.sourceRefName, 'refs/heads/feat/date');
+  assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
+  assert.equal(created[0]!.sourceRefName, 'refs/heads/factory/feat/date');
   assert.equal(created[0]!.targetRefName, 'refs/heads/main');
   assert.deepEqual(created[0]!.workItemRefs, [{ id: '42' }]);
 });
@@ -98,30 +98,31 @@ for (const file of ['azure-pipelines.yml', 'build/azure-pipelines-pr.yaml', '.az
 
 test('a branch name that is taken gets a suffix, and the taken branch stays as it was', async () => {
   const run = await finishedRun();
-  run.git('push', '-q', run.remote, 'main~1:refs/heads/feat/date');
-  const before = run.git('ls-remote', run.remote, 'refs/heads/feat/date');
+  run.git('push', '-q', run.remote, 'main~1:refs/heads/factory/feat/date');
+  const before = run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date');
   const created = azure();
   await run.send();
-  assert.equal(created[0]!.sourceRefName, 'refs/heads/feat/date-1234abcd');
-  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/feat/date'), before);
+  assert.equal(created[0]!.sourceRefName, 'refs/heads/factory/feat/date-1234abcd');
+  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date'), before);
 });
 
 test('never pushes to the base branch', async () => {
   const run = await finishedRun('a', { branch: 'main' });
-  const before = run.git('ls-remote', run.remote);
-  assert.match((await run.send())!.message!, /the base branch/);
-  assert.equal(run.git('ls-remote', run.remote), before);
+  const before = run.git('ls-remote', run.remote, 'refs/heads/main');
+  azure();
+  await run.send();
+  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/main'), before);
 });
 
 test('a second try after a failure reuses the branch and an open pull request', async () => {
   const run = await finishedRun();
   mock.method(globalThis, 'fetch', async () => Response.json({ message: 'No permission' }, { status: 403 }));
-  assert.deepEqual(await run.send(), { state: 'failed', message: 'Azure DevOps answered 403: No permission' });
+  await assert.rejects(run.send(), /^Error: Azure DevOps answered 403: No permission$/);
   mock.restoreAll();
   const created = azure([9]);
   assert.match((await run.send(true))!.url!, /pullrequest\/9$/);
   assert.deepEqual(created, []);
-  assert.deepEqual(run.branches(), ['feat/date', 'main']);
+  assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
 });
 
 test('reads the repository from each form of clone address', () => {
@@ -129,8 +130,27 @@ test('reads the repository from each form of clone address', () => {
     { projectUrl: 'https://dev.azure.com/acme/Web%20Site', name: 'My Site' });
   assert.deepEqual(parseAzureRepo('https://acme.visualstudio.com/Site/_git/Web'),
     { projectUrl: 'https://acme.visualstudio.com/Site', name: 'Web' });
+  assert.deepEqual(parseAzureRepo('https://dev.azure.com/acme/_git/Site'),
+    { projectUrl: 'https://dev.azure.com/acme/Site', name: 'Site' });
+  assert.deepEqual(parseAzureRepo('https://acme.visualstudio.com/_git/Site'),
+    { projectUrl: 'https://acme.visualstudio.com/Site', name: 'Site' });
   assert.equal(parseAzureRepo('https://github.com/acme/site'), undefined);
   assert.equal(parseAzureRepo('/home/me/site'), undefined);
+});
+
+test('blocked: puts the question on the work item, and says so when that fails', async () => {
+  const boards = 'azureBoards: { organization: "https://dev.azure.com/acme", project: Site }';
+  const config = parseConfig(`repo: https://dev.azure.com/acme/Site/_git/Web\nbaseBranch: main\n${boards}\n`, '/');
+  const result: RunResult = {
+    outcome: 'blocked', reason: 'Which colour?', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+  };
+  const send = () => deliver({ config, result, runDir: '/run', title: 'Date', workItem: '42', approved: false });
+  const created = azure();
+  assert.equal(await send(), undefined);
+  assert.match(created[0]!.text as string, /Which colour\?/);
+  mock.restoreAll();
+  mock.method(globalThis, 'fetch', async () => Response.json({ message: 'No permission' }, { status: 403 }));
+  await assert.rejects(send(), /question is not on the work item\. .*No permission/);
 });
 
 test('a comment on a work item is plain text', async () => {

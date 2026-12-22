@@ -20,9 +20,13 @@ const MAX_DESCRIPTION = 4000;
 /** Reads the repository out of its clone address. Undefined when it is not in Azure Repos. */
 export function parseAzureRepo(cloneUrl: string): AzureRepo | undefined {
   if (!URL.canParse(cloneUrl) || !isAzureHost(new URL(cloneUrl))) return undefined;
-  const { origin, pathname } = new URL(cloneUrl);
-  const match = /^(\/.+)\/_git\/([^/]+)\/?$/.exec(pathname);
-  return match ? { projectUrl: origin + match[1], name: decodeURIComponent(match[2]!) } : undefined;
+  const { origin, hostname, pathname } = new URL(cloneUrl);
+  const match = /^(.*)\/_git\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return undefined;
+  const [, parent = '', name = ''] = match;
+  // A repository with its project's name can have an address that leaves the project out.
+  const short = parent.split('/').length <= (hostname === 'dev.azure.com' ? 2 : 1);
+  return { projectUrl: origin + parent + (short ? `/${name}` : ''), name: decodeURIComponent(name) };
 }
 
 /** Opens a pull request, or finds the one that is already open for the branch. Returns its address. */
