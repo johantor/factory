@@ -3,6 +3,17 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- `people` and `feed` in `factory.yml`: a saved Azure Boards query fills the queue. An item starts only when a listed person changed it last.
+- The site shows when each query was checked and what it left out, with a button to check now.
+
+### Changed
+
+- The site says so when a question could not go to the work item because `FACTORY_ADO_TOKEN` is not set.
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

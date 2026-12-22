@@ -7,6 +7,7 @@ const form = $('add');
 /** Which `details` the user opened, by item and title: a refresh redraws them. */
 const opened = new Set();
 let drawn = '';
+let drawnFeeds = '';
 
 /** Builds an element. Text only ever goes in as text, since briefs and crew's output are untrusted. */
 function el(tag, properties = {}, ...children) {
@@ -99,7 +100,7 @@ function queuedCard(item, index, all) {
   }));
   return el('li', {}, el('article', {},
     el('h3', { textContent: item.title }),
-    meta(item, item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
+    meta(item, item.fed && 'from the query', item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
     el('div', { className: 'actions' }, up, down, edit,
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`)))));
 }
@@ -146,6 +147,11 @@ function finishedCard(item) {
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`))));
 }
 
+function feedLine({ repo, checkedAt, problem }) {
+  const time = new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return el('p', { className: `reason${problem ? ' held' : ''}`, textContent: `${repo}: query checked at ${time}. ${problem ?? ''}` });
+}
+
 function draw(state) {
   const by = (status) => state.items.filter((item) => item.status === status);
   const [running, queued, finished] = [by('running'), by('queued'), by('finished').reverse()];
@@ -172,11 +178,16 @@ function draw(state) {
 
 async function refresh() {
   try {
-    const state = await api('GET', '/api/state');
-    const text = JSON.stringify(state);
-    // An unchanged page is left alone, so a refresh does not take the focus or a text selection.
+    const { feeds, ...state } = await api('GET', '/api/state');
+    const [text, feedsText] = [JSON.stringify(state), JSON.stringify(feeds)];
+    // An unchanged part is left alone, so a refresh does not take the focus or a text selection.
     if (text !== drawn) draw(state);
     drawn = text;
+    if (feedsText !== drawnFeeds) {
+      $('feeds').replaceChildren(...feeds.map(feedLine));
+      $('check').hidden = !feeds.length;
+    }
+    drawnFeeds = feedsText;
   } catch (error) {
     drawn = '';
     $('summary').textContent = error instanceof TypeError ? 'The factory does not answer. Is it running?' : error.message;
@@ -201,6 +212,8 @@ function openEditor({ title, text = '', label, save, value, work }) {
 }
 
 $('pause').addEventListener('click', () => act($('pause'), () => api('POST', `/api/${$('pause').dataset.action}`)));
+
+$('check').addEventListener('click', () => act($('check'), () => api('POST', '/api/feed')));
 
 $('parallel').addEventListener('change', () => act($('parallel'), () => api('POST', '/api/parallel', { parallel: $('parallel').value })));
 

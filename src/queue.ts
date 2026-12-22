@@ -14,6 +14,8 @@ export interface Item {
   finishedAt?: string;
   /** Names the run's folder and containers. */
   runId?: string;
+  /** Came from the repo's saved query. */
+  fed?: boolean;
   /** How often the factory went down during this item. */
   interruptions: number;
   result?: RunResult;
@@ -22,13 +24,15 @@ export interface Item {
   continues?: { runId: string; branch?: string; answers: Answer[] };
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed'>;
 
 interface State {
   paused: boolean;
   /** How many items may run at the same time. */
   parallel: number;
   items: Item[];
+  /** Per repo, the work items that are in its query and were queued before. */
+  fed: Record<string, string[]>;
 }
 
 const MAX_INTERRUPTIONS = 3;
@@ -46,7 +50,7 @@ export class Queue {
     this.file = file;
     // A damaged file throws here: starting empty would overwrite what is left of the queue.
     const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-    this.state = { paused: false, parallel: 1, items: [], ...saved };
+    this.state = { paused: false, parallel: 1, items: [], fed: {}, ...saved };
     for (const item of this.state.items) {
       if (item.delivery?.state !== 'sending') continue;
       item.delivery = { state: 'failed', message: 'The factory stopped while it was sending this' };
@@ -81,8 +85,29 @@ export class Queue {
       interruptions: 0,
     };
     this.state.items.push(item);
+    // Also for an item added by hand: the query may find it as well.
+    if (item.workItem) (this.state.fed[item.repo] ??= []).push(item.workItem);
     this.save();
     return item;
+  }
+
+  /** Whether the query's item was queued before, or still has to run. */
+  wasFed(repo: string, workItem: string): boolean {
+    const isOpen = (item: Item) => item.repo === repo && item.workItem === workItem && item.status !== 'finished';
+    return (this.state.fed[repo]?.includes(workItem) ?? false) || this.state.items.some(isOpen);
+  }
+
+  /** Remembers which of the items that the query finds were taken, and forgets those that left it after their run. */
+  keepFed(repo: string, found: string[]): void {
+    const open = this.state.items.filter((item) => item.repo === repo && item.status !== 'finished').map((item) => item.workItem ?? '');
+    const kept = [...new Set([...found, ...open])].filter((id) => this.wasFed(repo, id));
+    if (kept.join() === this.state.fed[repo]?.join()) return;
+    this.state.fed[repo] = kept;
+    this.save();
+  }
+
+  waiting(repo: string): number {
+    return this.state.items.filter((item) => item.repo === repo && item.status === 'queued').length;
   }
 
   edit(id: string, brief: string): void {

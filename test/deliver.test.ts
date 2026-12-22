@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, mock, test } from 'node:test';
-import { addComment } from '../src/azure-boards.ts';
+import { azureBoards } from '../src/azure-boards.ts';
 import { parseAzureRepo } from '../src/azure-repos.ts';
 import { parseConfig } from '../src/config.ts';
 import { deliver, type Delivery } from '../src/deliver.ts';
@@ -167,10 +167,16 @@ test('blocked: puts the question on the work item, and says so when that fails',
   mock.restoreAll();
   mock.method(globalThis, 'fetch', async () => Response.json({ message: 'No permission' }, { status: 403 }));
   await assert.rejects(send(), /question is not on the work item\. .*No permission/);
+  delete process.env.FACTORY_ADO_TOKEN;
+  try {
+    await assert.rejects(send(), /question is not on the work item\. Set FACTORY_ADO_TOKEN/);
+  } finally {
+    process.env.FACTORY_ADO_TOKEN = 'secret';
+  }
 });
 
 test('a comment on a work item is plain text', async () => {
   const created = azure();
-  await addComment({ organization: 'https://dev.azure.com/acme', project: 'Site' }, '42', 'Use <b> or\n& ?', 'secret');
+  await azureBoards({ organization: 'https://dev.azure.com/acme', project: 'Site' }, 'secret').comment('42', 'Use <b> or\n& ?');
   assert.deepEqual(created, [{ text: 'Use &lt;b> or<br>&amp; ?' }]);
 });

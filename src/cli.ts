@@ -5,13 +5,14 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadAccessKey } from './access.ts';
-import { fetchBrief } from './azure-boards.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
 import { deliver } from './deliver.ts';
+import { Feed } from './feed.ts';
 import { Queue } from './queue.ts';
 import { run, type RunResult } from './run.ts';
 import { Sandbox } from './sandbox.ts';
 import { createSite } from './server.ts';
+import { trackerOf } from './tracker.ts';
 import { Worker, type DeliverItem, type RunItem } from './worker.ts';
 
 const USAGE = `usage: factory start [--lan]
@@ -43,13 +44,18 @@ async function start(lan: boolean): Promise<number> {
   const key = loadAccessKey(join(HOME, 'access-key'));
   const queue = new Queue(join(HOME, 'queue.json'));
   const worker = new Worker(queue, runItem, deliverItem);
+  const repos = () => readdirSync(REPOS).filter((name) => existsSync(join(REPOS, name, 'factory.yml'))).sort();
+  const load = (repo: string) => loadConfig(join(REPOS, repo));
+  const stopFeed = new AbortController();
+  const feed = new Feed({ queue, repos, load, added: () => worker.wake(), stop: stopFeed.signal });
   const site = createSite({
     key,
     queue,
     worker,
+    feed,
     runDir,
-    repos: () => readdirSync(REPOS).filter((name) => existsSync(join(REPOS, name, 'factory.yml'))).sort(),
-    readBrief: (repo, workItem) => readWorkItem(loadConfig(join(REPOS, repo)), workItem),
+    repos,
+    readBrief: (repo, workItem) => readWorkItem(load(repo), workItem),
   });
 
   // The port is also the lock: a second factory fails here, before it touches the first one's run.
@@ -67,6 +73,7 @@ async function start(lan: boolean): Promise<number> {
     queue.interrupted(item.id);
   }
   worker.wake();
+  const feeding = feed.run();
 
   await new Promise<void>((resolve) => {
     for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => resolve());
@@ -74,7 +81,8 @@ async function start(lan: boolean): Promise<number> {
   console.log('Stopping; an unfinished run goes back in the queue');
   site.close();
   site.closeAllConnections();
-  await worker.close();
+  stopFeed.abort();
+  await Promise.all([worker.close(), feeding]);
   return 0;
 }
 
@@ -123,10 +131,9 @@ function checkLogin({ claudeLogin }: Config): void {
 }
 
 async function readWorkItem(config: Config, id: string): Promise<string> {
-  const token = process.env.FACTORY_ADO_TOKEN;
-  if (!config.azureBoards) throw new Error('factory.yml has no azureBoards, so there are no work items to read');
-  if (!token) throw new Error('Set FACTORY_ADO_TOKEN to an Azure DevOps token for its work items and code');
-  return fetchBrief(config.azureBoards, id, token);
+  const tracker = trackerOf(config);
+  if (!tracker) throw new Error('factory.yml has no azureBoards, so there are no work items to read');
+  return (await tracker.read(id)).brief;
 }
 
 function print(result: RunResult, config: Config): void {
