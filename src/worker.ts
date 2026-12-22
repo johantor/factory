@@ -1,7 +1,10 @@
-import type { Item, Queue } from './queue.ts';
+import type { Delivery } from './deliver.ts';
+import { QueueError, type Item, type Queue } from './queue.ts';
 import type { RunResult } from './run.ts';
 
 export type RunItem = (item: Item, signal: AbortSignal) => Promise<RunResult>;
+/** What happens with a run's result: a pull request, or a question on the work item. Never throws. */
+export type DeliverItem = (item: Item, result: RunResult, approved: boolean) => Promise<Delivery | undefined>;
 
 interface Current {
   abort: AbortController;
@@ -13,12 +16,15 @@ interface Current {
 export class Worker {
   private readonly queue: Queue;
   private readonly runItem: RunItem;
+  private readonly deliverItem: DeliverItem;
+  private readonly delivering = new Set<string>();
   private readonly current = new Map<string, Current>();
   private closing = false;
 
-  constructor(queue: Queue, runItem: RunItem) {
+  constructor(queue: Queue, runItem: RunItem, deliverItem: DeliverItem = async () => undefined) {
     this.queue = queue;
     this.runItem = runItem;
+    this.deliverItem = deliverItem;
   }
 
   /** Starts items while there is room. Call it after every change to the queue. */
@@ -42,6 +48,19 @@ export class Worker {
     run.abort.abort();
   }
 
+  /** Delivers a finished item that was held or that failed to go out. */
+  async deliver(id: string): Promise<void> {
+    const { result, delivery } = this.queue.get(id);
+    if (!result || (delivery?.state !== 'held' && delivery?.state !== 'failed')) throw new QueueError('There is nothing to deliver');
+    if (this.delivering.has(id)) throw new QueueError('This is already on its way');
+    this.delivering.add(id);
+    try {
+      this.queue.setDelivery(id, await this.deliverItem(this.queue.get(id), result, true));
+    } finally {
+      this.delivering.delete(id);
+    }
+  }
+
   /** Stops the current runs, waits for their cleanup, and leaves their items in the queue. */
   async close(): Promise<void> {
     this.closing = true;
@@ -61,7 +80,8 @@ export class Worker {
       this.queue.interrupted(item.id);
       return;
     }
-    this.queue.finish(item.id, result, { pause: result.outcome === 'failed' && !run.stoppedByUser });
+    const delivery = await this.deliverItem(item, result, false);
+    this.queue.finish(item.id, result, { delivery, pause: result.outcome === 'failed' && !run.stoppedByUser });
   }
 }
 

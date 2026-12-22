@@ -1,12 +1,11 @@
 # factory
 
-Takes a work item, runs [crew](https://github.com/johantor/crew) on it in a container, and hands
-back reviewed commits. The plan for version 1 is
+Takes a work item, runs [crew](https://github.com/johantor/crew) on it in a container, and opens a
+pull request. The plan for version 1 is
 [issue #1](https://github.com/johantor/factory/issues/1).
 
-**Status: milestone 2.** You add work on a site; the factory runs it and leaves the
-commits in the run's folder. It does not push or open a pull request yet, and it has not been tried
-with the real Claude on a real project.
+**Status: milestone 3.** You add work on a site; the factory runs it and opens a pull request in Azure
+Repos. It has not been tried yet with the real Claude or a real Azure DevOps project.
 
 ## Run it
 
@@ -19,7 +18,7 @@ mkdir -p ~/.factory/repos
 cp -R examples/dotnet ~/.factory/repos/site   # then edit factory.yml
 
 export CLAUDE_CODE_OAUTH_TOKEN=…              # from `claude setup-token`
-export FACTORY_ADO_TOKEN=…                    # work items: read, code: read
+export FACTORY_ADO_TOKEN=…                    # code: read and write, work items: read and write
 node src/cli.ts start                         # --lan to reach it from your phone
 ```
 
@@ -35,9 +34,41 @@ containers, database and network, so runs of the same repository do not touch ea
 share is your Claude plan and this computer: every run can use up to its `limits.memory`, plus its
 database. Two items that change the same code still end as branches that conflict.
 
+## What happens with the result
+
+| crew says | The factory |
+|---|---|
+| `go` | pushes the branch and opens a pull request, linked to the work item |
+| `no-go`, or `go` with a check that did not run | the same, as a draft that says why |
+| `blocked` | shows the question on the site and adds it to the work item's discussion |
+
+Your answer on the site puts the item first in the queue. The run goes on from its branch and plan;
+work that crew had not committed is lost.
+
+A push can start a pipeline, and a pipeline can read secrets. So when crew changed a pipeline file
+(`azure-pipelines*.yml`, `.azure-pipelines/`, `.azuredevops/`, `.github/workflows/`), nothing is
+pushed until you press the button. The factory does not see a pipeline file with another name, or a
+script that a pipeline calls: protect those with the pipeline's own permissions.
+
+The factory only creates branches. It never pushes to an existing one, and never completes a pull
+request. Give it an Azure DevOps identity of its own: with your token its pull requests count as
+yours, and a policy can then stop you from approving them. A repository outside Azure Repos keeps its commits
+in the run folder.
+
+## Settings and secrets of a project
+
+- **Files that are not in git**, such as `appsettings.user.json`: list them under `files`. Put a copy for the
+  factory beside `factory.yml`, with test keys only. They are kept out of crew's commits.
+- **Secrets**, such as a token for a private package feed: list the variable's name under `secrets`
+  and set it in the terminal that runs `start`. The value is not saved.
+
+Crew can read all of these during a run.
+
+## Without the site
+
 To run one task without the site, use `node src/cli.ts run 1234 --repo ~/.factory/repos/site`, or
 `--brief task.md` in place of the ID. The exit code is 0 for `go`, 1 for any other outcome and 2
-when the run could not start.
+when the run could not start. The commits stay in the run folder.
 
 Each run leaves a folder in `~/.factory/runs/` (`FACTORY_HOME` moves it) with the brief, crew's plan,
 Claude's event log, `result.json` and, when there are commits, `result.bundle`. To look at the
@@ -68,7 +99,7 @@ you trust, and do not forward the port to the internet.
 The container is the boundary; crew's own guards are not a sandbox.
 
 - The agent runs as an ordinary user, without the Docker socket or any folder of this computer.
-- It gets the Claude login and the values in `factory.yml`. The Azure DevOps token stays outside.
+- It gets the Claude login and what `factory.yml` names. The Azure DevOps token stays outside.
 - Its network has no route out except a proxy that allows HTTPS to `api.anthropic.com` and the
   hosts in `allowHosts`. A run can read its own Claude token, so keep that list short: any host on
   it is a place the token could be sent. It cannot reach programs on this computer or on your
@@ -86,6 +117,9 @@ limits. The service containers (`services`) are not restricted beyond the networ
   gate ran.
 
 ## Develop
+
+Changes go to `main` through a pull request.
+
 
 ```bash
 npm run typecheck

@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, mock, test } from 'node:test';
+import { addComment } from '../src/azure-boards.ts';
+import { parseAzureRepo } from '../src/azure-repos.ts';
+import { parseConfig } from '../src/config.ts';
+import { deliver, type Delivery } from '../src/deliver.ts';
+import { SourceRepo } from '../src/git.ts';
+import type { RunResult } from '../src/run.ts';
+
+process.env.FACTORY_ADO_TOKEN = 'secret';
+afterEach(() => mock.restoreAll());
+
+const target = { projectUrl: 'https://dev.azure.com/acme/Site', name: 'Web' };
+const commit = ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm'];
+
+/** A remote with one commit, and a finished run that changed `file` on top of it. */
+async function finishedRun(file = 'page.cshtml', changes: Partial<RunResult> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-'));
+  const [remote, work, runDir] = [join(dir, 'remote.git'), join(dir, 'work'), join(dir, 'run-1234abcd')];
+  const git = (...args: string[]) => execFileSync('git', ['-C', work, ...args], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  execFileSync('git', ['init', '-q', '-b', 'main', work]);
+  mkdirSync(runDir);
+  git(...commit, 'base', '--allow-empty');
+  git('push', '-q', remote, 'main');
+  mkdirSync(dirname(join(work, file)), { recursive: true });
+  writeFileSync(join(work, file), 'changed');
+  git('add', '-A');
+  git(...commit, 'feat: change');
+  git('update-ref', 'refs/factory/result', 'HEAD');
+  git('bundle', 'create', '-q', join(runDir, 'result.bundle'), 'refs/factory/result', '^main~1');
+
+  const source = await SourceRepo.clone(remote, 'main', runDir);
+  const imported = await source.importBundle(join(runDir, 'result.bundle'), await source.head('main'));
+  const result: RunResult = {
+    outcome: 'go', reason: 'Done', branch: 'feat/date', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+    ...imported, ...changes,
+  };
+  const config = parseConfig(`repo: ${remote}\nbaseBranch: main\n`, dir);
+  const send = (approved = false) => deliver({ config, result, runDir, title: 'Date', workItem: '42', approved }, target);
+  const branches = () => execFileSync('git', ['-C', remote, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).trim().split('\n');
+  return { send, branches, remote, git };
+}
+
+/** Stands in for Azure DevOps and records what is created. */
+function azure(open: number[] = []) {
+  const created: Record<string, unknown>[] = [];
+  mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ value: open.map((pullRequestId) => ({ pullRequestId })) });
+    created.push(JSON.parse(init.body as string));
+    return Response.json({ pullRequestId: 7 }, { status: 201 });
+  });
+  return created;
+}
+
+const draftOf = (delivery: Delivery | undefined) => [delivery?.state, delivery?.draft];
+
+test('go: pushes the branch and opens a pull request linked to the work item', async () => {
+  const run = await finishedRun();
+  const created = azure();
+  const delivery = await run.send();
+  assert.deepEqual(delivery, { state: 'opened', draft: false, url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7' });
+  assert.deepEqual(run.branches(), ['feat/date', 'main']);
+  assert.equal(created[0]!.sourceRefName, 'refs/heads/feat/date');
+  assert.equal(created[0]!.targetRefName, 'refs/heads/main');
+  assert.deepEqual(created[0]!.workItemRefs, [{ id: '42' }]);
+});
+
+test('no-go and a skipped check open as a draft that says why', async () => {
+  const created = azure();
+  assert.deepEqual(draftOf(await (await finishedRun('a', { outcome: 'no-go', blocking: ['SQL injection'] })).send()), ['opened', true]);
+  assert.deepEqual(draftOf(await (await finishedRun('a', { skippedChecks: ['no browser'] })).send()), ['opened', true]);
+  assert.match(created[0]!.description as string, /## Blocking\n\n- SQL injection/);
+  assert.match(created[1]!.description as string, /## Checks that did not run\n\n- no browser/);
+});
+
+test('blocked, failed and empty results are not delivered', async () => {
+  for (const changes of [{ outcome: 'blocked' }, { outcome: 'failed' }, { outcome: 'no-go', commits: [] }] as const) {
+    assert.equal(await (await finishedRun('a', changes as Partial<RunResult>)).send(), undefined);
+  }
+});
+
+for (const file of ['azure-pipelines.yml', 'build/azure-pipelines-pr.yaml', '.azure-pipelines/steps.yml', '.github/workflows/ci.yml']) {
+  test(`a change to ${file} waits for a person`, async () => {
+    const run = await finishedRun(file);
+    azure();
+    const held = await run.send();
+    assert.equal(held?.state, 'held');
+    assert.ok(held?.message?.includes(file));
+    assert.deepEqual(run.branches(), ['main']);
+    assert.equal((await run.send(true))?.state, 'opened');
+  });
+}
+
+test('a branch name that is taken gets a suffix, and the taken branch stays as it was', async () => {
+  const run = await finishedRun();
+  run.git('push', '-q', run.remote, 'main~1:refs/heads/feat/date');
+  const before = run.git('ls-remote', run.remote, 'refs/heads/feat/date');
+  const created = azure();
+  await run.send();
+  assert.equal(created[0]!.sourceRefName, 'refs/heads/feat/date-1234abcd');
+  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/feat/date'), before);
+});
+
+test('never pushes to the base branch', async () => {
+  const run = await finishedRun('a', { branch: 'main' });
+  const before = run.git('ls-remote', run.remote);
+  assert.match((await run.send())!.message!, /the base branch/);
+  assert.equal(run.git('ls-remote', run.remote), before);
+});
+
+test('a second try after a failure reuses the branch and an open pull request', async () => {
+  const run = await finishedRun();
+  mock.method(globalThis, 'fetch', async () => Response.json({ message: 'No permission' }, { status: 403 }));
+  assert.deepEqual(await run.send(), { state: 'failed', message: 'Azure DevOps answered 403: No permission' });
+  mock.restoreAll();
+  const created = azure([9]);
+  assert.match((await run.send(true))!.url!, /pullrequest\/9$/);
+  assert.deepEqual(created, []);
+  assert.deepEqual(run.branches(), ['feat/date', 'main']);
+});
+
+test('reads the repository from each form of clone address', () => {
+  assert.deepEqual(parseAzureRepo('https://acme@dev.azure.com/acme/Web%20Site/_git/My%20Site'),
+    { projectUrl: 'https://dev.azure.com/acme/Web%20Site', name: 'My Site' });
+  assert.deepEqual(parseAzureRepo('https://acme.visualstudio.com/Site/_git/Web'),
+    { projectUrl: 'https://acme.visualstudio.com/Site', name: 'Web' });
+  assert.equal(parseAzureRepo('https://github.com/acme/site'), undefined);
+  assert.equal(parseAzureRepo('/home/me/site'), undefined);
+});
+
+test('a comment on a work item is plain text', async () => {
+  const created = azure();
+  await addComment({ organization: 'https://dev.azure.com/acme', project: 'Site' }, '42', 'Use <b> or\n& ?', 'secret');
+  assert.deepEqual(created, [{ text: 'Use &lt;b> or<br>&amp; ?' }]);
+});

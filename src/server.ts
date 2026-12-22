@@ -105,6 +105,8 @@ async function change(options: SiteOptions, route: string, body: Body): Promise<
     case 'POST up': return queue.move(id, -1), {};
     case 'POST down': return queue.move(id, 1), {};
     case 'POST stop': return worker.stop(id), {};
+    case 'POST answer': return queue.answer(id, text(body, 'answer')), {};
+    case 'POST deliver': return await worker.deliver(id), {};
     case 'POST retry': return queue.retry(id);
     default: return undefined;
   }

@@ -7,11 +7,12 @@ import { parseArgs } from 'node:util';
 import { loadAccessKey } from './access.ts';
 import { fetchBrief } from './azure-boards.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
+import { deliver, postQuestion } from './deliver.ts';
 import { Queue } from './queue.ts';
 import { run, type RunResult } from './run.ts';
 import { Sandbox } from './sandbox.ts';
 import { createSite } from './server.ts';
-import { Worker } from './worker.ts';
+import { Worker, type DeliverItem, type RunItem } from './worker.ts';
 
 const USAGE = `usage: factory start [--lan]
        factory run <work item ID> --repo <folder with factory.yml>
@@ -41,12 +42,7 @@ async function start(lan: boolean): Promise<number> {
   mkdirSync(REPOS, { recursive: true, mode: 0o700 });
   const key = loadAccessKey(join(HOME, 'access-key'));
   const queue = new Queue(join(HOME, 'queue.json'));
-  const worker = new Worker(queue, (item, signal) => {
-    const config = loadConfig(join(REPOS, item.repo));
-    checkLogin(config);
-    console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
-    return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), log: () => {}, signal });
-  });
+  const worker = new Worker(queue, runItem, deliverItem);
   const site = createSite({
     key,
     queue,
@@ -82,6 +78,27 @@ async function start(lan: boolean): Promise<number> {
   return 0;
 }
 
+const runItem: RunItem = (item, signal) => {
+  const config = loadConfig(join(REPOS, item.repo));
+  checkLogin(config);
+  console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
+  const continues = item.continues && { ...item.continues, fromRunDir: runDir(item.continues.runId) };
+  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, log: () => {}, signal });
+};
+
+const deliverItem: DeliverItem = async (item, result, approved) => {
+  try {
+    const config = loadConfig(join(REPOS, item.repo));
+    if (result.outcome === 'blocked' && item.workItem) await postQuestion(config, item.workItem, result.reason);
+    const { title, workItem } = item;
+    return await deliver({ config, result, runDir: runDir(item.runId!), title, workItem, approved });
+  } catch (error) {
+    // The question is on the site as well, so a comment that fails does not change the outcome.
+    console.error(`"${item.title}": ${error instanceof Error ? error.message : error}`);
+    return undefined;
+  }
+};
+
 function lanAddresses(): string[] {
   return Object.entries(networkInterfaces())
     .filter(([name]) => !/^(docker|br-|veth)/.test(name))
@@ -116,7 +133,7 @@ function checkLogin({ claudeLogin }: Config): void {
 async function readWorkItem(config: Config, id: string): Promise<string> {
   const token = process.env.FACTORY_ADO_TOKEN;
   if (!config.azureBoards) throw new Error('factory.yml has no azureBoards, so there are no work items to read');
-  if (!token) throw new Error('Set FACTORY_ADO_TOKEN to an Azure DevOps token that can read work items and code');
+  if (!token) throw new Error('Set FACTORY_ADO_TOKEN to an Azure DevOps token for its work items and code');
   return fetchBrief(config.azureBoards, id, token);
 }
 

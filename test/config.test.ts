@@ -24,6 +24,8 @@ const refused: [name: string, yaml: string, message: RegExp][] = [
   ['a service that would replace the proxy', `${MINIMAL}services: { egress: { image: x } }`, /not a usable service name/],
   ['a number where text is needed', `${MINIMAL}env: { PORT: 80 }`, /put the value in quotes/],
   ['an API key', `${MINIMAL}env: { ANTHROPIC_API_KEY: x }`, /claudeLogin/],
+  ['the Azure DevOps token as a secret', `${MINIMAL}secrets: [FACTORY_ADO_TOKEN]`, /stays outside the run/],
+  ['a value in place of a secret name', `${MINIMAL}secrets: ["abc=123"]`, /not their values/],
   ['an unknown login', `${MINIMAL}claudeLogin: api`, /subscription or api-key/],
   ['a limit of zero', `${MINIMAL}limits: { usd: 0 }`, /above 0/],
   ['a page without a slash', `${MINIMAL}pages: [news]`, /must start with \//],

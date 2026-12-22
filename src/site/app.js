@@ -93,15 +93,36 @@ function queuedCard(item, index, all) {
   down.disabled = index === all.length - 1;
   const edit = el('button', { type: 'button', textContent: 'Edit' });
   edit.setAttribute('aria-label', `Edit: ${item.title}`);
-  edit.addEventListener('click', () => openEditor(item));
+  edit.addEventListener('click', () => openEditor({
+    title: 'Edit the task', label: 'What crew should do', save: 'Save', value: item.brief,
+    work: (brief) => api('PATCH', `/api/items/${item.id}`, { brief }),
+  }));
   return el('li', {}, el('article', {},
     el('h3', { textContent: item.title }),
-    meta(item, item.interruptions && `cut off ${item.interruptions}×, starts over`),
+    meta(item, item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
     el('div', { className: 'actions' }, up, down, edit,
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`)))));
 }
 
+function answerButton(item) {
+  const element = el('button', { type: 'button', className: 'primary', textContent: 'Answer' });
+  element.setAttribute('aria-label', `Answer: ${item.title}`);
+  element.addEventListener('click', () => openEditor({
+    title: 'Answer the question', text: item.result.reason, label: 'Your answer', save: 'Continue the run', value: '',
+    work: (answer) => api('POST', `/api/items/${item.id}/answer`, { answer }),
+  }));
+  return element;
+}
+
+function delivery({ delivery: sent }) {
+  if (!sent) return undefined;
+  if (sent.state !== 'opened') return el('p', { className: `reason ${sent.state}`, textContent: sent.message });
+  const link = el('a', { href: sent.url, target: '_blank', rel: 'noreferrer', textContent: sent.draft ? 'Draft pull request' : 'Pull request' });
+  return el('p', { className: 'reason' }, link);
+}
+
 function finishedCard(item) {
+  const canSend = ['held', 'failed'].includes(item.delivery?.state);
   const { result } = item;
   const cost = result.usd === undefined ? undefined : `$${result.usd.toFixed(2)} at API prices`;
   const commits = [result.branch, ...result.commits, '', result.stat].join('\n').trim();
@@ -110,6 +131,7 @@ function finishedCard(item) {
     meta(item, new Date(item.finishedAt).toLocaleString(), `${result.minutes} min`, cost),
     el('p', { className: 'reason' },
       el('span', { className: `outcome ${result.outcome}`, textContent: `${OUTCOME[result.outcome]}. ` }), result.reason),
+    delivery(item),
     fold(item, `Blocking (${result.blocking.length})`, result.blocking.join('\n')),
     fold(item, `Checks that did not run (${result.skippedChecks.length})`, result.skippedChecks.join('\n')),
     fold(item, `Commits (${result.commits.length})`, result.commits.length ? commits : ''),
@@ -117,6 +139,8 @@ function finishedCard(item) {
     fold(item, 'Log', [...item.progress.log, '', `Folder: ${item.runDir}`].join('\n').trim()),
     fold(item, 'Task', item.brief),
     el('div', { className: 'actions' },
+      result.outcome === 'blocked' && answerButton(item),
+      canSend && button(item.delivery.state === 'held' ? 'Push and open pull request' : 'Try the push again', item, post(item, 'deliver')),
       button('Run again', item, post(item, 'retry')),
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`))));
 }
@@ -158,13 +182,19 @@ async function refresh() {
   }
 }
 
-function openEditor(item) {
+/** Asks for a text. Outside the page's cards, so a refresh does not touch what is being typed. */
+function openEditor({ title, text = '', label, save, value, work }) {
   const editor = $('editor');
   const field = editor.querySelector('textarea');
-  field.value = item.brief;
+  $('editor-title').textContent = title;
+  $('editor-text').textContent = text;
+  $('editor-text').hidden = !text;
+  $('editor-label').textContent = label;
+  editor.querySelector('.primary').textContent = save;
+  field.value = value;
   editor.returnValue = '';
   editor.onclose = () => {
-    if (editor.returnValue === 'save') act(editor.querySelector('.primary'), () => api('PATCH', `/api/items/${item.id}`, { brief: field.value }));
+    if (editor.returnValue === 'save') act(editor.querySelector('.primary'), () => work(field.value));
   };
   editor.showModal();
 }

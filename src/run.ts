@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { CLAUDE_LOGINS, type Config } from './config.ts';
 import { SourceRepo } from './git.ts';
 import { readSession, RESULT_SCHEMA, type CrewResult } from './outcome.ts';
@@ -20,16 +20,30 @@ export interface RunResult {
   usd?: number;
 }
 
+/** An earlier run that ended with a question, and every answer so far. */
+export interface Continuation {
+  fromRunDir: string;
+  branch?: string;
+  answers: Answer[];
+}
+
+export interface Answer {
+  question: string;
+  answer: string;
+}
+
 export interface RunInput {
   id: string;
   config: Config;
   brief: string;
   runDir: string;
+  continues?: Continuation;
   log: (line: string) => void;
   /** Aborted when the user stops the run. */
   signal: AbortSignal;
 }
 
+const PLAN_FILE = /^plan-[\w.-]+\.md$/;
 const PLAN_REFRESH_MS = 10_000;
 const TOOLS = [
   'Agent', 'Skill', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'TodoWrite', 'ToolSearch', 'SendMessage',
@@ -85,6 +99,7 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   log('Starting the containers');
   await sandbox.start(config);
   await checkOut(sandbox, bundle, config);
+  if (input.continues) await restore(sandbox, input.continues);
 
   if (config.pages.length) {
     log(`Checking ${config.pages.length} page(s) before crew starts`);
@@ -119,6 +134,21 @@ async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promi
     throw new Error(`${config.baseBranch} has no .claude/crew.md; run /crew:init in the repository and commit it`);
   }
   await sandbox.copyToAgent(config.files);
+  // Such a file can hold keys, so crew must not be able to commit it by accident.
+  const ignore = config.files.map(({ to }) => `/${posix.relative('/work', posix.resolve('/work', to))}\n`).join('');
+  await sandbox.agent(['tee', '-a', '.git/info/exclude'], { input: ignore });
+}
+
+/** Brings back the branch and the plan of the run that this one continues. */
+async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation): Promise<void> {
+  const bundle = join(fromRunDir, 'result.bundle');
+  if (branch && existsSync(bundle)) {
+    await sandbox.copyToAgent([{ from: bundle, to: '/tmp/result.bundle' }]);
+    await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/result.bundle', `refs/factory/result:refs/heads/${branch}`]);
+  }
+  const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
+  const dir = await planDirectory(sandbox);
+  await sandbox.copyToAgent(plans.map((name) => ({ from: join(fromRunDir, name), to: posix.join(dir, name) })));
 }
 
 async function runCrew(input: RunInput, sandbox: Sandbox) {
@@ -130,20 +160,24 @@ async function runCrew(input: RunInput, sandbox: Sandbox) {
   const refresh = setInterval(() => {
     saving = saving.then(() => savePlans(outside, runDir)).catch(() => {});
   }, PLAN_REFRESH_MS);
+  let stderr = '';
   try {
     const claude = await sandbox.agent(claudeCommand(config), {
-      input: buildPrompt(input.brief, config.baseBranch),
+      input: buildPrompt(input.brief, config.baseBranch, input.continues?.answers),
       // Never both: Claude Code would pick the API key, which is billed per token.
       passEnv: [CLAUDE_LOGINS[config.claudeLogin]],
       stdoutFile: events,
     });
-    writeFileSync(join(runDir, 'claude.err'), claude.stderr);
+    stderr = claude.stderr.trim();
+    writeFileSync(join(runDir, 'claude.err'), stderr);
   } finally {
     clearInterval(refresh);
     await saving;
     await savePlans(outside, runDir);
   }
-  return readSession(events);
+  const session = readSession(events);
+  if (session.error && stderr) session.error += `\n${stderr.slice(-1000)}`;
+  return session;
 }
 
 function claudeCommand(config: Config): string[] {
@@ -172,12 +206,17 @@ async function exportCommits(sandbox: Sandbox, base: string, branch: string, fil
 
 /** Copies crew's plan files out one by one, so nothing the agent made is unpacked on this computer. */
 async function savePlans(sandbox: Sandbox, runDir: string): Promise<void> {
-  const find = `dir="$(sed -n 's/^planDirectory:[[:space:]]*//p' .claude/crew.md | head -n 1 | tr -d '\\r')"
-case "$dir" in ''|unset|none) dir=.crew/plans ;; esac
-find "$dir" -maxdepth 1 -type f -name 'plan-*.md'`;
-  const found = await sandbox.agent(['bash', '-c', find]);
+  const dir = await planDirectory(sandbox);
+  const found = await sandbox.agent(['find', dir, '-maxdepth', '1', '-type', 'f', '-name', 'plan-*.md']);
   for (const path of found.stdout.split('\n').filter(Boolean)) {
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    if (/^plan-[\w.-]+\.md$/.test(name)) await sandbox.agent(['cat', '--', path], { stdoutFile: join(runDir, name) });
+    const name = posix.basename(path);
+    if (PLAN_FILE.test(name)) await sandbox.agent(['cat', '--', path], { stdoutFile: join(runDir, name) });
   }
+}
+
+/** Where crew keeps its plans: the `planDirectory` slot, or crew's own default. */
+async function planDirectory(sandbox: Sandbox): Promise<string> {
+  const { stdout } = await sandbox.agent(['sed', '-n', 's/^planDirectory:[[:space:]]*//p', '.claude/crew.md']);
+  const dir = stdout.split('\n')[0]?.trim() ?? '';
+  return posix.resolve('/work', ['', 'unset', 'none'].includes(dir) ? '.crew/plans' : dir);
 }
