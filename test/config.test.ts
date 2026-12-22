@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { loadConfig, parseConfig } from '../src/config.ts';
 
 const MINIMAL = 'repo: https://example.com/site.git\nbaseBranch: main\n';
+const BOARDS = `${MINIMAL}azureBoards: { organization: "https://dev.azure.com/acme", project: Site }\n`;
 
 test('fills in the defaults', () => {
   const config = parseConfig(MINIMAL, '/repos/site');
@@ -26,6 +27,9 @@ const refused: [name: string, yaml: string, message: RegExp][] = [
   ['an API key', `${MINIMAL}env: { ANTHROPIC_API_KEY: x }`, /claudeLogin/],
   ['the Azure DevOps token as a secret', `${MINIMAL}secrets: [FACTORY_ADO_TOKEN]`, /stays outside the run/],
   ['a value in place of a secret name', `${MINIMAL}secrets: ["abc=123"]`, /not their values/],
+  ['a feed that nobody may fill', `${BOARDS}feed: { query: 11111111-2222-3333-4444-555555555555 }`, /list under people/],
+  ['a query by name', `${BOARDS}people: [a@b.c]\nfeed: { query: Ready }`, /ID of a saved query/],
+  ['a feed without a tracker', `${MINIMAL}people: [a@b.c]\nfeed: { query: 11111111-2222-3333-4444-555555555555 }`, /needs azureBoards/],
   ['an unknown login', `${MINIMAL}claudeLogin: api`, /subscription or api-key/],
   ['a limit of zero', `${MINIMAL}limits: { usd: 0 }`, /above 0/],
   ['a page without a slash', `${MINIMAL}pages: [news]`, /must start with \//],

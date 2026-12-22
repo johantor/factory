@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Feed } from '../src/feed.ts';
 import { parseActivity, parseSteps } from '../src/progress.ts';
 import { Queue } from '../src/queue.ts';
 import { createSite } from '../src/server.ts';
@@ -13,8 +14,9 @@ const key = 'k'.repeat(24);
 const dir = mkdtempSync(join(tmpdir(), 'factory-'));
 const queue = new Queue(join(dir, 'queue.json'));
 const worker = new Worker(queue, () => new Promise(() => {}));
+const feed = new Feed({ queue, repos: () => ['site'], load: () => { throw new Error('No factory.yml'); }, added: () => {} });
 const site = createSite({
-  key, queue, worker,
+  key, queue, worker, feed,
   repos: () => ['site'],
   readBrief: async (repo, workItem) => `# Bug ${workItem} in ${repo}`,
   runDir: () => dir,
@@ -76,6 +78,12 @@ test('adds, edits, orders and removes items', async () => {
 test('reads the text of a work item', async () => {
   const response = await send('POST', '/api/brief', { repo: 'site', workItem: '7' });
   assert.deepEqual(await response.json(), { brief: '# Bug 7 in site' });
+});
+
+test('checks the queries, and shows what went wrong', async () => {
+  assert.equal((await send('POST', '/api/feed')).status, 200);
+  const { feeds } = await (await send('GET', '/api/state')).json();
+  assert.equal(feeds[0].problem, 'No factory.yml');
 });
 
 test('refuses bad input with a message', async () => {

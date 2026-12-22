@@ -1,8 +1,8 @@
-import { addComment } from './azure-boards.ts';
 import { openPullRequest, parseAzureRepo, type AzureRepo } from './azure-repos.ts';
 import type { Config } from './config.ts';
 import { SourceRepo } from './git.ts';
 import type { RunResult } from './run.ts';
+import { trackerOf } from './tracker.ts';
 
 export interface Delivery {
   /** `held` waits for a person to look before anything is pushed. */
@@ -73,10 +73,10 @@ function describe(result: RunResult): string {
 
 /** Puts a blocked run's question on its work item. */
 async function postQuestion(config: Config, workItem: string, question: string): Promise<void> {
-  const token = process.env.FACTORY_ADO_TOKEN;
-  if (!config.azureBoards || !token) return;
+  const tracker = trackerOf(config);
+  if (!tracker) return;
   const text = `The factory needs an answer before it can go on:\n\n${question}\n\nAnswer it on the factory's site.`;
-  await addComment(config.azureBoards, workItem, text, token).catch((error: Error) => {
+  await tracker.comment(workItem, text).catch((error: Error) => {
     throw new Error(`The question is not on the work item. ${error.message}`);
   });
 }

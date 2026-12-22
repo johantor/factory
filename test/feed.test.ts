@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, mock, test } from 'node:test';
+import { parseConfig } from '../src/config.ts';
+import { Feed } from '../src/feed.ts';
+import { Queue } from '../src/queue.ts';
+
+process.env.FACTORY_ADO_TOKEN = 'secret';
+afterEach(() => mock.restoreAll());
+
+const QUERY = '11111111-2222-3333-4444-555555555555';
+const config = parseConfig(`
+repo: https://dev.azure.com/acme/Site/_git/Web
+baseBranch: main
+azureBoards: { organization: "https://dev.azure.com/acme", project: Web Site }
+people: [Anna@acme.example]
+feed: { query: ${QUERY} }
+`, '/');
+
+/** Stands in for Azure Boards: `found` is what the query finds, `changedBy` who touched each item last. */
+function setUp(found: number[], changedBy: Record<number, string> = {}) {
+  const boards = { found, changedBy };
+  const urls: string[] = [];
+  mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    if (url.includes('/wiql/')) return Response.json({ workItems: boards.found.map((id) => ({ id })) });
+    const id = Number(/workitems\/(\d+)/.exec(url)![1]);
+    const uniqueName = boards.changedBy[id] ?? 'anna@acme.example';
+    return Response.json({ fields: { 'System.Title': `Item ${id}`, 'System.ChangedBy': { uniqueName } } });
+  });
+  const file = join(mkdtempSync(join(tmpdir(), 'factory-')), 'queue.json');
+  const queue = new Queue(file);
+  let woken = 0;
+  const feed = new Feed({ queue, repos: () => ['site'], load: () => config, added: () => woken++ });
+  const ids = () => queue.items.map((item) => item.workItem);
+  return { boards, urls, file, queue, feed, ids, woken: () => woken };
+}
+
+test('takes each item once, in the order of the query, also after a restart', async () => {
+  const { feed, ids, queue, file, urls, woken } = setUp([7, 3]);
+  await feed.check();
+  await feed.check();
+  assert.deepEqual(ids(), ['7', '3']);
+  assert.equal(queue.items[0]!.brief, '# Work item 7: Item 7\n');
+  assert.equal(urls[0], `https://dev.azure.com/acme/Web%20Site/_apis/wit/wiql/${QUERY}?api-version=7.1`);
+  assert.ok(woken() > 0);
+  queue.remove(queue.items[0]!.id);
+  const restarted = new Queue(file);
+  await new Feed({ queue: restarted, repos: () => ['site'], load: () => config, added: () => {} }).check();
+  assert.deepEqual(restarted.items.map((item) => item.workItem), ['3'], 'a removed item stays out');
+});
+
+test('an item that left the query and came back is work again', async () => {
+  const { feed, boards, queue, ids } = setUp([7]);
+  await feed.check();
+  queue.remove(queue.items[0]!.id);
+  boards.found = [];
+  await feed.check();
+  boards.found = [7];
+  await feed.check();
+  assert.deepEqual(ids(), ['7']);
+});
+
+test('an item that a person added by hand is not taken twice', async () => {
+  const { feed, queue, ids } = setUp([7]);
+  queue.add({ repo: 'site', workItem: '7', brief: 'By hand' });
+  await feed.check();
+  assert.deepEqual(ids(), ['7']);
+});
+
+test('leaves an item that someone else changed last, and says so', async () => {
+  const { feed, boards, ids } = setUp([7, 8], { 7: 'eve@evil.example' });
+  await feed.check();
+  assert.deepEqual(ids(), ['8']);
+  assert.match(feed.status[0]!.problem!, /7 \(eve@evil\.example\)/);
+  boards.changedBy = {};
+  await feed.check();
+  assert.deepEqual(ids(), ['8', '7']);
+  assert.equal(feed.status[0]!.problem, undefined);
+});
+
+test('keeps ten waiting at most, and refuses a query that finds too much', async () => {
+  const { feed, boards, ids } = setUp(Array.from({ length: 30 }, (_, index) => index + 1));
+  await feed.check();
+  assert.equal(ids().length, 10);
+  boards.found = Array.from({ length: 201 }, (_, index) => index + 1);
+  await feed.check();
+  assert.equal(ids().length, 10);
+  assert.match(feed.status[0]!.problem!, /finds 201 items/);
+});
+
+test('an error is shown, and forgets nothing', async () => {
+  const { feed, queue, ids } = setUp([7]);
+  await feed.check();
+  queue.remove(queue.items[0]!.id);
+  mock.method(globalThis, 'fetch', async () => Response.json({ message: 'Query not found' }, { status: 404 }));
+  await feed.check();
+  assert.match(feed.status[0]!.problem!, /404: Query not found/);
+  assert.equal(queue.wasFed('site', '7'), true);
+  assert.deepEqual(ids(), []);
+});

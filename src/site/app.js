@@ -99,7 +99,7 @@ function queuedCard(item, index, all) {
   }));
   return el('li', {}, el('article', {},
     el('h3', { textContent: item.title }),
-    meta(item, item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
+    meta(item, item.fed && 'from the query', item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
     el('div', { className: 'actions' }, up, down, edit,
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`)))));
 }
@@ -146,6 +146,18 @@ function finishedCard(item) {
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`))));
 }
 
+function feedLine({ repo, checkedAt, problem }) {
+  const time = new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return el('p', { className: `reason${problem ? ' held' : ''}`, textContent: `${repo}: query checked at ${time}. ${problem ?? ''}` });
+}
+
+function feeds(state) {
+  if (!state.feeds.length) return [];
+  const check = el('button', { type: 'button', textContent: 'Check the queries now' });
+  check.addEventListener('click', () => act(check, () => api('POST', '/api/feed')));
+  return [...state.feeds.map(feedLine), check];
+}
+
 function draw(state) {
   const by = (status) => state.items.filter((item) => item.status === status);
   const [running, queued, finished] = [by('running'), by('queued'), by('finished').reverse()];
@@ -153,6 +165,7 @@ function draw(state) {
 
   fill('running', running.map(runningCard), state.paused ? 'The queue is paused.' : 'Nothing is running.');
   fill('queue', queued.map(queuedCard), 'The queue is empty.');
+  $('feeds').replaceChildren(...feeds(state));
   fill('finished', finished.map(finishedCard), 'Nothing has finished yet.');
 
   $('summary').textContent = `${state.paused ? 'Paused' : running.length ? `${running.length} running` : 'Idle'}, ${queued.length} in the queue`;

@@ -1,0 +1,85 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Config } from './config.ts';
+import type { Queue } from './queue.ts';
+import { trackerOf } from './tracker.ts';
+
+const CHECK_MS = 5 * 60_000;
+/** A query that finds more is a mistake more often than a plan, and each item costs a run. */
+const MAX_FOUND = 200;
+/** The rest waits in the tracker, where its order can still change. */
+const MAX_WAITING = 10;
+
+export interface FeedStatus {
+  repo: string;
+  checkedAt: string;
+  problem?: string;
+}
+
+export interface FeedOptions {
+  queue: Queue;
+  repos: () => string[];
+  load: (repo: string) => Config;
+  /** Called after items were added. */
+  added: () => void;
+}
+
+/** Fills the queue from each repo's saved query. */
+export class Feed {
+  private readonly options: FeedOptions;
+  private checking?: Promise<void>;
+  status: FeedStatus[] = [];
+
+  constructor(options: FeedOptions) {
+    this.options = options;
+  }
+
+  async run(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      await this.check();
+      await sleep(CHECK_MS, undefined, { signal }).catch(() => {});
+    }
+  }
+
+  /** Checks every query now, or joins the check that is under way. */
+  check(): Promise<void> {
+    this.checking ??= this.checkAll().finally(() => (this.checking = undefined));
+    return this.checking;
+  }
+
+  private async checkAll(): Promise<void> {
+    const status: FeedStatus[] = [];
+    for (const repo of this.options.repos()) {
+      const checkedAt = new Date().toISOString();
+      try {
+        const config = this.options.load(repo);
+        if (config.feed) status.push({ repo, checkedAt, problem: await this.fill(repo, config, config.feed.query) });
+      } catch (error) {
+        status.push({ repo, checkedAt, problem: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    this.status = status;
+    this.options.added();
+  }
+
+  /** Returns what a person should look at, if anything. */
+  private async fill(repo: string, config: Config, query: string): Promise<string | undefined> {
+    const { queue } = this.options;
+    const tracker = trackerOf(config)!;
+    const found = await tracker.query(query);
+    if (found.length > MAX_FOUND) throw new Error(`The query finds ${found.length} items; narrow it to ${MAX_FOUND} at most`);
+    // An item that left the query and comes back is work again.
+    queue.keepFed(repo, found);
+
+    const refused: string[] = [];
+    for (const id of found) {
+      if (queue.wasFed(repo, id)) continue;
+      if (queue.waiting(repo) >= MAX_WAITING) break;
+      const { brief, changedBy } = await tracker.read(id);
+      // A person can have added it by hand while it was being read.
+      if (queue.wasFed(repo, id)) continue;
+      if (config.people.includes(changedBy.toLowerCase())) queue.add({ repo, workItem: id, brief, fed: true });
+      else refused.push(`${id} (${changedBy || 'unknown'})`);
+    }
+    return refused.length ? `Not taken, since someone who is not under people changed it last: ${refused.join(', ')}` : undefined;
+  }
+}

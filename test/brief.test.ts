@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
-import { fetchBrief, toBrief } from '../src/azure-boards.ts';
+import { azureBoards, toBrief } from '../src/azure-boards.ts';
 import { buildPrompt } from '../src/prompt.ts';
 
-const boards = { organization: 'https://dev.azure.com/acme', project: 'Web Site' };
+const boards = azureBoards({ organization: 'https://dev.azure.com/acme', project: 'Web Site' }, 'secret');
 afterEach(() => mock.restoreAll());
 
 test('joins the text fields and drops the HTML', () => {
@@ -26,7 +26,7 @@ test('keeps the line breaks of a Markdown field', () => {
 
 test('asks for the work item in its project, with the token', async () => {
   const fetch = mock.method(globalThis, 'fetch', async () => Response.json({ fields: { 'System.Title': 'T' } }));
-  await fetchBrief(boards, '7', 'secret');
+  await boards.read('7');
   const [url, init] = fetch.mock.calls[0]!.arguments as unknown as [string, { headers: Record<string, string> }];
   assert.equal(url, 'https://dev.azure.com/acme/Web%20Site/_apis/wit/workitems/7?api-version=7.1');
   assert.equal(init.headers.authorization, `Basic ${Buffer.from(':secret').toString('base64')}`);
@@ -34,7 +34,7 @@ test('asks for the work item in its project, with the token', async () => {
 
 test('reports the sign-in redirect of a bad token', async () => {
   mock.method(globalThis, 'fetch', async () => new Response(null, { status: 302 }));
-  await assert.rejects(fetchBrief(boards, '7', 'secret'), /answered 302.*FACTORY_ADO_TOKEN/);
+  await assert.rejects(boards.read('7'), /answered 302.*FACTORY_ADO_TOKEN/);
 });
 
 test('a brief cannot close its own block in the prompt', () => {

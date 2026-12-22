@@ -4,7 +4,7 @@ Takes a work item, runs [crew](https://github.com/johantor/crew) on it in a cont
 pull request. The plan for version 1 is
 [issue #1](https://github.com/johantor/factory/issues/1).
 
-**Status: milestone 3.** You add work on a site; the factory runs it and opens a pull request in Azure
+**Status: milestone 4.** You add work on a site or from a saved query; the factory runs it and opens a pull request in Azure
 Repos. It has not been tried yet with the real Claude or a real Azure DevOps project.
 
 ## Run it
@@ -33,6 +33,18 @@ since a used-up plan or a broken image would fail the next item as well.
 containers, database and network, so runs of the same repository do not touch each other. What they
 share is your Claude plan and this computer: every run can use up to its `limits.memory`, plus its
 database. Two items that change the same code still end as branches that conflict.
+
+## Let a query fill the queue
+
+With `people` and `feed` in `factory.yml`, the factory checks a saved Azure Boards query every five
+minutes and queues what it finds, in the query's order. Such a query can match a column, an assignee or a tag.
+
+An item is taken only when someone under `people` was the last to change it, so text from anyone else does
+not start a run. A person who moves the item approves its text with that. A later edit by someone else
+does not reach a run that is already queued.
+
+Each item is taken once, until it leaves the query and comes back. At most 10 items per repository wait in the
+queue; the rest stays in the board.
 
 ## What happens with the result
 

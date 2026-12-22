@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { accessCookie, hasAccess, isKey, isSameOrigin } from './access.ts';
+import type { Feed } from './feed.ts';
 import { readProgress } from './progress.ts';
 import { MAX_PARALLEL, QueueError, type Queue } from './queue.ts';
 import type { Worker } from './worker.ts';
@@ -10,6 +11,7 @@ export interface SiteOptions {
   key: string;
   queue: Queue;
   worker: Worker;
+  feed: Feed;
   repos: () => string[];
   /** The text crew gets for a work item. */
   readBrief: (repo: string, workItem: string) => Promise<string>;
@@ -66,12 +68,13 @@ async function handle(options: SiteOptions, request: IncomingMessage, response: 
   send(response, 404, { error: 'Not found' });
 }
 
-function state({ queue, repos, runDir }: SiteOptions) {
+function state({ queue, feed, repos, runDir }: SiteOptions) {
   return {
     paused: queue.paused,
     parallel: queue.parallel,
     maxParallel: MAX_PARALLEL,
     repos: repos(),
+    feeds: feed.status,
     items: queue.items.map((item) => ({
       ...item,
       progress: item.runId && item.status !== 'queued' ? readProgress(runDir(item.runId)) : undefined,
@@ -92,6 +95,7 @@ async function change(options: SiteOptions, route: string, body: Body): Promise<
     if (workItem && !/^\d+$/.test(workItem)) throw new BadRequest('A work item ID is a number');
     return queue.add({ repo: repo(options, body), workItem, brief: text(body, 'brief') });
   }
+  if (route === 'POST /api/feed') return await options.feed.check(), {};
   if (route === 'POST /api/parallel') return queue.setParallel(Number(body.parallel)), {};
   if (route === 'POST /api/pause') return queue.setPaused(true), {};
   if (route === 'POST /api/resume') return queue.setPaused(false), {};
