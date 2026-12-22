@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Crew saves proof of its work, such as screenshots before and after or an API's answer. The factory puts it in a comment on the pull request, and the site shows it.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

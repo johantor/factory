@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { codeHostOf, type CodeHost } from './code-host.ts';
 import type { Config } from './config.ts';
 import { SourceRepo } from './git.ts';
+import { isImage } from './proof.ts';
 import type { RunResult } from './run.ts';
 import { trackerOf } from './tracker.ts';
 
@@ -29,6 +32,7 @@ export interface DeliverInput {
   approved: boolean;
 }
 
+const MAX_INLINE = 3000;
 // A push can start a pipeline, and a pipeline can read secrets that the run could not.
 const PIPELINE_FILES = /(^|\/)(azure-pipelines[^/]*\.ya?ml$|\.azure-?pipelines\/|\.azuredevops\/|\.github\/workflows\/)/i;
 
@@ -62,8 +66,9 @@ async function push(input: DeliverInput, host: CodeHost): Promise<Delivery> {
     const state = await host.state(pullRequest.id);
     if (state !== 'open') return { state: 'local', message: `The pull request is ${state}, so what this run changed stays in its folder` };
     if (result.commits.length) await source.update(config.repo, pullRequest.branch);
-    await host.comment(pullRequest.id, `${result.outcome === 'go' ? 'Go' : 'No-go'}: ${describe(result)}`);
-    return { state: 'opened', url: pullRequest.url };
+    const text = `${result.outcome === 'go' ? 'Go' : 'No-go'}: ${describe(result)}`;
+    const message = await comment(host, pullRequest.id, input, text);
+    return { state: 'opened', url: pullRequest.url, ...(message && { message }) };
   }
 
   // Crew names the branch, and a name such as `release/1.0` can start a pipeline. The prefix stops that.
@@ -72,7 +77,40 @@ async function push(input: DeliverInput, host: CodeHost): Promise<Delivery> {
   const { id, url } = await host.open({
     branch, baseBranch: config.baseBranch, title, description: describe(result), draft, workItem,
   });
-  return { state: 'opened', url, pullRequest: { id, branch } };
+  const message = result.proof?.length ? await comment(host, id, input) : undefined;
+  return { state: 'opened', url, ...(message && { message }), pullRequest: { id, branch } };
+}
+
+/** Comments on the pull request, with the run's proof. Returns what went wrong: the pull request is there either way. */
+async function comment(host: CodeHost, id: number, { result, runDir }: DeliverInput, text?: string): Promise<string | undefined> {
+  const parts = text ? [text] : [];
+  let problem: string | undefined;
+  try {
+    const proof: string[] = [];
+    for (const { file, caption } of result.proof ?? []) {
+      const content = readFileSync(join(runDir, 'proof', file));
+      const title = caption.replace(/[\\`*_[\]<>]/g, '\\$&');
+      if (isImage(file)) proof.push(`**${title}**\n\n![${title}](${await host.attach(id, file, content)})`);
+      else proof.push(`**${title}**\n\n${codeBlock(content.toString('utf8'))}`);
+    }
+    if (proof.length) parts.push('## Proof', ...proof);
+  } catch (error) {
+    problem = `The proof is not on the pull request. ${(error as Error).message}`;
+  }
+  try {
+    if (parts.length) await host.comment(id, parts.join('\n\n'));
+  } catch (error) {
+    problem = `The comment is not on the pull request. ${(error as Error).message}`;
+  }
+  return problem;
+}
+
+/** A fence that the text cannot close. */
+function codeBlock(text: string): string {
+  const shown = text.length > MAX_INLINE ? `${text.slice(0, MAX_INLINE)}\n… cut, the rest is in the run folder` : text.trimEnd();
+  const longest = Math.max(2, ...(shown.match(/`+/g) ?? []).map((ticks) => ticks.length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}\n${shown}\n${fence}`;
 }
 
 function describe(result: RunResult): string {

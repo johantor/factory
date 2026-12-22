@@ -1,9 +1,11 @@
 /** Calls the Azure DevOps API and throws with its own message when it refuses. */
-export async function callAzure<T>(url: string, token: string, body?: object): Promise<T> {
+export async function callAzure<T>(url: string, token: string, body?: object | Uint8Array): Promise<T> {
+  const isFile = body instanceof Uint8Array;
+  const type = isFile ? 'application/octet-stream' : 'application/json';
   const response = await fetch(url, {
     method: body ? 'POST' : 'GET',
-    headers: { authorization: basicAuth(token), accept: 'application/json', ...(body && { 'content-type': 'application/json' }) },
-    body: body && JSON.stringify(body),
+    headers: { authorization: basicAuth(token), accept: 'application/json', ...(body && { 'content-type': type }) },
+    body: isFile ? new Uint8Array(body) : body && JSON.stringify(body),
     // Azure DevOps answers a bad token with a redirect to its sign-in page.
     redirect: 'manual',
     signal: AbortSignal.timeout(30_000),

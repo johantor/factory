@@ -1,16 +1,26 @@
 import { readFileSync } from 'node:fs';
+import type { Proof } from './proof.ts';
 
 /** What crew reports at the end of a run. Claude Code checks its answer against this schema. */
 export const RESULT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['outcome', 'branch', 'reason', 'blocking', 'skippedChecks'],
+  required: ['outcome', 'branch', 'reason', 'blocking', 'skippedChecks', 'proof'],
   properties: {
     outcome: { enum: ['go', 'no-go', 'blocked'] },
     branch: { type: ['string', 'null'] },
     reason: { type: 'string' },
     blocking: { type: 'array', items: { type: 'string' } },
     skippedChecks: { type: 'array', items: { type: 'string' } },
+    proof: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['file', 'caption'],
+        properties: { file: { type: 'string' }, caption: { type: 'string' } },
+      },
+    },
   },
 };
 
@@ -20,6 +30,7 @@ export interface CrewResult {
   reason: string;
   blocking: string[];
   skippedChecks: string[];
+  proof: Proof[];
 }
 
 export interface Session {
@@ -57,6 +68,8 @@ function isCrewResult(value: unknown): value is CrewResult {
     (result?.branch === null || typeof result?.branch === 'string') &&
     typeof result.reason === 'string' &&
     isTexts(result.blocking) &&
-    isTexts(result.skippedChecks)
+    isTexts(result.skippedChecks) &&
+    Array.isArray(result.proof) &&
+    result.proof.every((proof) => typeof proof?.file === 'string' && typeof proof.caption === 'string')
   );
 }

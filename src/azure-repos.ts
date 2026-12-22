@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { callAzure, isAzureHost } from './azure-devops.ts';
 import type { CodeHost, Feedback } from './code-host.ts';
 
@@ -114,6 +115,12 @@ export function azureRepos({ projectUrl, name }: AzureRepo, token: string): Code
     async comment(id, content) {
       // Closed, so it neither blocks a policy on open comments nor counts as feedback.
       await callAzure(`${api}/${id}/threads?api-version=7.1`, token, { comments: [{ content, commentType: 'text' }], status: 'closed' });
+    },
+    async attach(id, file, content) {
+      // A name can be used once per pull request, and each round can have an `after.png`.
+      const unique = `${randomBytes(4).toString('hex')}-${file}`;
+      const { url } = await callAzure<{ url: string }>(`${api}/${id}/attachments/${encodeURIComponent(unique)}?api-version=7.1`, token, content);
+      return url;
     },
     async state(id) {
       const { status } = await callAzure<{ status: keyof typeof STATES }>(`${api}/${id}?api-version=7.1`, token);

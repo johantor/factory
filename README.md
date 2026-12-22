@@ -69,6 +69,14 @@ that runs for every branch runs for these too. It never completes a pull request
 yours, and a policy can then stop you from approving them. A repository without an
 `https://` address in Azure Repos keeps its commits in the run folder.
 
+### Proof on the pull request
+
+Crew saves proof of its work, and the factory puts it in a comment on the pull request: screenshots before
+and after a visible change, request and response for an API, the output of a job. The site shows it too.
+
+Everyone who can read the pull request sees it, so give the run test data only. The factory takes the values
+of `secrets` and the Claude login out of text files. It cannot see them in a picture.
+
 ### Feedback on the pull request
 
 Every five minutes the factory looks at its open pull requests. These send the work back to crew:

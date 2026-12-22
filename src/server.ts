@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { accessCookie, hasAccess, isKey, isSameOrigin } from './access.ts';
 import type { Feed } from './feed.ts';
+import { proofType } from './proof.ts';
 import { readProgress } from './progress.ts';
 import { MAX_PARALLEL, QueueError, type Queue } from './queue.ts';
 import type { Worker } from './worker.ts';
@@ -57,6 +59,8 @@ async function handle(options: SiteOptions, request: IncomingMessage, response: 
     const file = FILES[pathname];
     if (file) return sendFile(response, 200, ...file);
     if (pathname === '/api/state') return send(response, 200, state(options));
+    const [, id, name] = /^\/api\/items\/(\w+)\/proof\/([\w.-]+)$/.exec(pathname) ?? [];
+    if (id && name) return sendProof(options, response, id, name);
   } else {
     if (!isSameOrigin(request)) return send(response, 403, { error: 'This request came from another site' });
     const result = await change(options, `${request.method} ${pathname}`, await readBody(request));
@@ -154,6 +158,21 @@ function sendFile(response: ServerResponse, status: number, file: string, type: 
     'content-security-policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   });
   response.end(readFileSync(new URL(`./site/${file}`, import.meta.url)));
+}
+
+/** Sends a file that crew made, so the browser must not run anything in it. */
+function sendProof({ queue, runDir }: SiteOptions, response: ServerResponse, id: string, name: string): void {
+  const { runId, result } = queue.get(id);
+  const proof = result?.proof?.find(({ file }) => file === name);
+  if (!runId || !proof) throw new BadRequest('This item has no such file');
+  const content = readFileSync(join(runDir(runId), 'proof', proof.file));
+  response.writeHead(200, {
+    'content-type': proofType(proof.file)!,
+    'cache-control': 'private, max-age=3600',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-content-type-options': 'nosniff',
+  });
+  response.end(content);
 }
 
 function send(response: ServerResponse, status: number, body: object): void {

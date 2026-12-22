@@ -4,6 +4,7 @@ import { CLAUDE_LOGINS, type Config } from './config.ts';
 import { SourceRepo } from './git.ts';
 import { readSession, RESULT_SCHEMA, type CrewResult } from './outcome.ts';
 import { buildPrompt } from './prompt.ts';
+import { collectProof, PROOF_DIR, type Proof } from './proof.ts';
 import { Sandbox } from './sandbox.ts';
 
 export interface RunResult {
@@ -14,6 +15,8 @@ export interface RunResult {
   stat: string;
   blocking: string[];
   skippedChecks: string[];
+  /** Files in the run folder's `proof` that show the work. */
+  proof?: Proof[];
   refusedRequests: string[];
   minutes: number;
   /** What the usage costs at API prices, as Claude Code estimates it. */
@@ -113,6 +116,7 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   if (input.continues) await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
 
   log('Running crew');
+  await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   const session = await runCrew(input, sandbox);
   result.usd = session.usd;
   if (!session.crew) throw new Error(session.error);
@@ -120,6 +124,11 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   // A run that stops early may not name the branch it went on with, and the next one needs its commits.
   const branch = session.crew.branch ?? input.continues?.branch;
   Object.assign(result, { reason, blocking, skippedChecks });
+  if (session.crew.proof.length) {
+    log('Collecting the proof');
+    const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
+    result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log);
+  }
 
   if (branch) {
     log(`Collecting the commits on ${branch}`);
@@ -228,7 +237,7 @@ function claudeCommand(config: Config): string[] {
     // A headless session otherwise waits 10 minutes at most for background workers.
     'env', 'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0',
     'claude', '--print', '--agent', 'crew:lead', '--plugin-dir', '/opt/crew/plugin',
-    '--permission-mode', 'acceptEdits', '--allowedTools', TOOLS.join(','),
+    '--add-dir', PROOF_DIR, '--permission-mode', 'acceptEdits', '--allowedTools', TOOLS.join(','),
     '--mcp-config', '/opt/factory/mcp.json', '--strict-mcp-config',
     '--max-budget-usd', String(config.limits.usd),
     '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(RESULT_SCHEMA),

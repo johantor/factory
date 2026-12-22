@@ -1,7 +1,7 @@
 // Runs the factory against real containers, with a stand-in for Claude. Needs Docker.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -61,7 +61,7 @@ before(async () => {
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
   process.env.FACTORY_ADO_TOKEN = 'must-stay-outside';
   process.env.ANTHROPIC_API_KEY = 'test-key';
-  process.env.FEED_TOKEN = 'feed';
+  process.env.FEED_TOKEN = 'feed-token-1';
   mkdirSync(join(repo, '.claude'), { recursive: true });
   cpSync(`${site}crew.md`, join(repo, '.claude/crew.md'));
   cpSync(`${site}server.mjs`, join(repo, 'server.mjs'));
@@ -84,6 +84,13 @@ test('runs', concurrency, async (t) => {
       assert.equal(readFileSync(join(runDir, 'plan-date.md'), 'utf8'), 'feature: date\n');
       assert.equal(JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')).outcome, 'go');
       assert.equal(git('branch', '--format=%(refname:short)').trim(), 'main');
+    }),
+    t.test('proof: brings the listed files out, without secrets', async () => {
+      const { result, runDir } = await runOnce('proof', config());
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.deepEqual(result.proof, [{ file: 'after.png', caption: 'The date on a phone' }, { file: 'request.txt', caption: 'The API' }]);
+      assert.deepEqual(readdirSync(join(runDir, 'proof')), ['after.png', 'request.txt']);
+      assert.equal(readFileSync(join(runDir, 'proof/request.txt'), 'utf8'), 'GET /api/news 200, token ***\n');
     }),
     t.test('blocked: reported without a branch, on the API key alone when the repo asks for it', async () => {
       const { result } = await runOnce('blocked', config('claudeLogin: api-key'));
