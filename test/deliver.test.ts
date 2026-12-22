@@ -167,6 +167,12 @@ test('blocked: puts the question on the work item, and says so when that fails',
   mock.restoreAll();
   mock.method(globalThis, 'fetch', async () => Response.json({ message: 'No permission' }, { status: 403 }));
   await assert.rejects(send(), /question is not on the work item\. .*No permission/);
+  delete process.env.FACTORY_ADO_TOKEN;
+  try {
+    await assert.rejects(send(), /question is not on the work item\. Set FACTORY_ADO_TOKEN/);
+  } finally {
+    process.env.FACTORY_ADO_TOKEN = 'secret';
+  }
 });
 
 test('a comment on a work item is plain text', async () => {

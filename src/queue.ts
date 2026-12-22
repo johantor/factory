@@ -91,15 +91,16 @@ export class Queue {
     return item;
   }
 
+  /** Whether the query's item was queued before, or still has to run. */
   wasFed(repo: string, workItem: string): boolean {
-    return this.state.fed[repo]?.includes(workItem) ?? false;
+    const isOpen = (item: Item) => item.repo === repo && item.workItem === workItem && item.status !== 'finished';
+    return (this.state.fed[repo]?.includes(workItem) ?? false) || this.state.items.some(isOpen);
   }
 
-  /** Forgets the items that the query no longer finds, except those that still have to run. */
+  /** Forgets the items that the query no longer finds. */
   keepFed(repo: string, found: string[]): void {
-    const open = this.state.items.filter((item) => item.repo === repo && item.status !== 'finished').map((item) => item.workItem);
     const fed = this.state.fed[repo] ?? [];
-    const kept = [...new Set(fed)].filter((id) => found.includes(id) || open.includes(id));
+    const kept = [...new Set(fed)].filter((id) => found.includes(id));
     if (kept.length === fed.length) return;
     this.state.fed[repo] = kept;
     this.save();

@@ -39,12 +39,12 @@ database. Two items that change the same code still end as branches that conflic
 With `people` and `feed` in `factory.yml`, the factory checks a saved Azure Boards query every five
 minutes and queues what it finds, in the query's order. Such a query can match a column, an assignee or a tag.
 
-An item is taken only when someone under `people` was the last to change it, so text from anyone else does
-not start a run. A person who moves the item approves its text with that. A later edit by someone else
-does not reach a run that is already queued.
+An item is taken only when someone under `people` was the last to change it. Any change counts, a new
+priority too: it approves the whole text as it is then, whoever wrote it. A later edit does not reach a run
+that is already queued. Do not list the factory's own identity.
 
 Each item is taken once, until it leaves the query and comes back. At most 10 items per repository wait in the
-queue; the rest stays in the board.
+queue; the rest stays in the board. A query that finds more than 200 items is an error, and nothing is taken.
 
 ## What happens with the result
 

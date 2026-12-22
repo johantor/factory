@@ -151,13 +151,6 @@ function feedLine({ repo, checkedAt, problem }) {
   return el('p', { className: `reason${problem ? ' held' : ''}`, textContent: `${repo}: query checked at ${time}. ${problem ?? ''}` });
 }
 
-function feeds(state) {
-  if (!state.feeds.length) return [];
-  const check = el('button', { type: 'button', textContent: 'Check the queries now' });
-  check.addEventListener('click', () => act(check, () => api('POST', '/api/feed')));
-  return [...state.feeds.map(feedLine), check];
-}
-
 function draw(state) {
   const by = (status) => state.items.filter((item) => item.status === status);
   const [running, queued, finished] = [by('running'), by('queued'), by('finished').reverse()];
@@ -165,7 +158,8 @@ function draw(state) {
 
   fill('running', running.map(runningCard), state.paused ? 'The queue is paused.' : 'Nothing is running.');
   fill('queue', queued.map(queuedCard), 'The queue is empty.');
-  $('feeds').replaceChildren(...feeds(state));
+  $('feeds').replaceChildren(...state.feeds.map(feedLine));
+  $('check').hidden = !state.feeds.length;
   fill('finished', finished.map(finishedCard), 'Nothing has finished yet.');
 
   $('summary').textContent = `${state.paused ? 'Paused' : running.length ? `${running.length} running` : 'Idle'}, ${queued.length} in the queue`;
@@ -214,6 +208,8 @@ function openEditor({ title, text = '', label, save, value, work }) {
 }
 
 $('pause').addEventListener('click', () => act($('pause'), () => api('POST', `/api/${$('pause').dataset.action}`)));
+
+$('check').addEventListener('click', () => act($('check'), () => api('POST', '/api/feed')));
 
 $('parallel').addEventListener('change', () => act($('parallel'), () => api('POST', '/api/parallel', { parallel: $('parallel').value })));
 

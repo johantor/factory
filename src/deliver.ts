@@ -73,10 +73,10 @@ function describe(result: RunResult): string {
 
 /** Puts a blocked run's question on its work item. */
 async function postQuestion(config: Config, workItem: string, question: string): Promise<void> {
-  const tracker = trackerOf(config);
-  if (!tracker) return;
   const text = `The factory needs an answer before it can go on:\n\n${question}\n\nAnswer it on the factory's site.`;
-  await tracker.comment(workItem, text).catch((error: Error) => {
-    throw new Error(`The question is not on the work item. ${error.message}`);
-  });
+  try {
+    await trackerOf(config)?.comment(workItem, text);
+  } catch (error) {
+    throw new Error(`The question is not on the work item. ${(error as Error).message}`);
+  }
 }
