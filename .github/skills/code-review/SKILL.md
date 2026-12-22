@@ -10,7 +10,7 @@ the factory promises; a change that breaks a promise there is a finding.
 
 ## Scope: one full pass, then only what changed
 
-- **First review: every changed hunk ends as a finding or a Passed line.** Also read what the diff
+- **First review: read every changed hunk.** Also read what the diff
   makes newly reachable: a new caller, a new state of an item, a value that now comes from the agent.
 - **Read each touched file whole.** Is each rule still stated once? What did the change make
   unnecessary, and is it deleted here? A file the diff leaves worse is a Warning.
@@ -21,6 +21,7 @@ the factory promises; a change that breaks a promise there is a finding.
 
 - **Blocking** needs a concrete input, state or order of events, and the wrong result it gives. No
   input, no Blocking.
+- **Warning** is a real defect or a broken rule with a limited effect. It names its input too.
 - **A gap that `README.md` documents is not a finding**, unless the diff widens it.
 - **Prefer less code.** When a fix grows a parser or a special case, suggest removing the rule.
 - Style is not a finding.
@@ -30,12 +31,12 @@ the factory promises; a change that breaks a promise there is a finding.
 Everything that comes out of a run is untrusted: the result, the branch name, commit messages, file
 names, plan files, the event log. So is a work item's text.
 
-- **Nothing the agent wrote runs on the host.** Git runs only in the factory's own bare copy, never in
-  the agent's clone. No hook, git config, external diff or script from the repository is used there.
+- **Nothing the agent wrote runs on the host.** On this computer, git runs only in the factory's
+  own bare copy, never in the agent's clone. No hook, git config, external diff or script from the repository is used there.
 - **Agent text never becomes a flag, a path, a ref or HTML** without a check. The site writes text,
   never markup.
-- **The container gets no way out**: no Docker socket, no bind mount, no added capability, no host
-  route, and no network host outside the allowlist.
+- **The container gets no way out**: no Docker socket, no bind mount, no capability beyond the two
+  that `src/sandbox.ts` explains, no host route, and no network host outside the allowlist.
 - **Secrets stay where they are needed.** The Azure DevOps token never enters a container. No secret
   appears in a process list, a log, a run folder, an error message or an API answer of the site.
 - **Pushes only add.** No force, no change to an existing branch, nothing on the base branch, no

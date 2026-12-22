@@ -12,8 +12,8 @@ This repository is public: no customer names, addresses, work items or keys, als
 - The title follows Conventional Commits, `type: summary`, with the types `feat`, `fix`, `chore`, `docs`,
   `ci` and `refactor`. It becomes the commit on `main`.
 - Keep to the change. List other improvements, do not add them.
-- The description says why, and what a reader must know to approve it: at most 150 words of summary,
-  400 in all. No story of how the work went and no pasted output. `Closes #N` when it resolves an issue.
+- The description says why, and what a reader must know to approve it: at most 150 words and
+  5 bullets of summary, 400 words in all. No story of how the work went and no pasted output. `Closes #N` when it resolves an issue.
 - Say what you did not test.
 
 ## Review
@@ -22,14 +22,16 @@ This repository is public: no customer names, addresses, work items or keys, als
   readers on two models, each with the rubric in `.github/skills/code-review/SKILL.md` and no summary.
 - Fix a correct finding now, whatever its label. Decline only a wrong one, and say why.
 - Every review comment gets a reply, then the thread is resolved.
-- Merge with green CI and no open Blocking or Warning.
+- Merge when the owner has asked for it, both readers returned, no Blocking or Warning is open, and CI is
+  green on the head.
 
 ## Version and changelog
 
 A change under `src/`, `images/` or `examples/` bumps `version` in `package.json` and
 `package-lock.json`, and adds a `CHANGELOG.md` entry. CI checks it. Until 1.0.0: minor for an addition
-or a break, patch for a fix. An entry is one line, two at most: what changed for the person who runs the
-factory, not why.
+or a break, patch for anything else. An entry is one line, two at most: what changed for the person who runs the
+factory, not why. For a refactor that is "Internal changes only."
+On `main`, `release.yml` turns a new version into a tag and a GitHub release with that entry.
 
 ## Prose
 

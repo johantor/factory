@@ -1,8 +1,8 @@
 # Security
 
 The factory runs an agent on text that other people write, so its container is a security boundary.
-Report a problem with it in private: **Security** > **Advisories** > **Report a vulnerability**. Do not open a public
-issue.
+Report a problem with it in private: **Security** > **Advisories** > **Report a vulnerability**. Do not put the
+details in a public issue. If that button is missing, open an issue that only asks for a private contact.
 
 In scope:
 
