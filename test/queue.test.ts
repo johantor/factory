@@ -294,3 +294,11 @@ test('an item that is cut off three times pauses the queue', () => {
   }
   assert.equal(queue.paused, true);
 });
+
+test('running an item again keeps the plan that came with it', () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add({ ...task('A'), plan: 'feature: a' });
+  queue.take();
+  queue.finish(id, result('failed'), { pause: false });
+  assert.equal(queue.retry(id).plan, 'feature: a');
+});

@@ -133,7 +133,7 @@ function checkPlan(plan: string): void {
   const steps = parseSteps(plan);
   if (!steps.length) throw new BadRequest('This is not a plan from crew: it has no steps with an id');
   const begun = steps.find(({ status }) => status !== 'pending');
-  if (begun) throw new BadRequest(`Step ${begun.id} is ${begun.status}. Only a plan that nobody started on can be sent`);
+  if (begun) throw new BadRequest(`Step ${begun.id} ${begun.status ? `is ${begun.status}` : 'has no line with its status'}. Only a plan that nobody started on can be sent`);
 }
 
 function repo(options: SiteOptions, body: Body): string {

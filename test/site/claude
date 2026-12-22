@@ -34,7 +34,7 @@ commit() {
 }
 
 case "$prompt" in
-  *scenario:proof*)
+  *scenario:proof*|*scenario:broken-proof*)
     commit
     printf 'PNG' >/tmp/proof/after.png
     echo "GET /api/news 200, token $FEED_TOKEN" >/tmp/proof/request.txt
@@ -42,6 +42,8 @@ case "$prompt" in
     echo '#!/bin/sh' >/tmp/proof/run.sh
     proof='[{"file":"/tmp/proof/after.png","caption":"The date\non a phone"},{"file":"request.txt","caption":"The API with '"$FEED_TOKEN"'"},
       {"file":"huge.log","caption":""},{"file":"run.sh","caption":""},{"file":"gone.png","caption":""},{"file":"../../etc/passwd","caption":""}]' ;;
+  *scenario:stuck-proof*)
+    commit; mkfifo /tmp/proof/a.txt; proof='[{"file":"a.txt","caption":""}]' ;;
   *scenario:hang*) commit; sleep 600 ;;
   *scenario:crash*) echo "Invalid login" >&2; exit 1 ;;
   *scenario:no-commits*) git branch "$branch" ;;

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 
 export interface Step {
   id: string;
-  status: string;
+  /** One of crew's four words. Undefined when the plan names none. */
+  status?: string;
   worker?: string;
 }
 
@@ -35,9 +36,11 @@ export function parseSteps(plan: string): Step[] {
     if (!match) continue;
     const [, key, raw = ''] = match;
     const value = raw.trim();
-    if (key === 'id') steps.push({ id: value, status: 'pending' });
+    if (key === 'id') steps.push({ id: value });
     const step = steps.at(-1);
-    if (step && key === 'status') step.status = value.split(/\s/)[0] ?? '';
+    const status = /^(pending|in-progress|done|blocked)\b/.exec(value)?.[1];
+    // Only the first one: an acceptance line can start with the word too.
+    if (step && key === 'status') step.status ??= status;
     if (step && key === 'worker') step.worker = value;
   }
   return steps;

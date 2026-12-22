@@ -141,12 +141,13 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   if (input.pullRequestBranch) result.branch = branch;
   // Crew's word is not enough: otherwise a `go` has to come with commits.
   else if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
-  // After the commits, and without a word in the outcome: finished work must not be lost to a problem with its proof.
+  // After the commits: finished work must not be lost to a problem with its proof.
   if (session.crew.proof.length) {
     log('Collecting the proof');
     const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
     result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log).catch((error: Error) => {
-      log(`The proof could not be collected. ${error.message}`);
+      input.signal.throwIfAborted();
+      result.skippedChecks.push(`The proof could not be collected. ${error.message}`);
       return undefined;
     });
   }

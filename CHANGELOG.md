@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-- What crew says can no longer load a picture, hide text or notify a person in a pull request.
+- What crew says can no longer load a picture, add HTML or notify a person in a pull request.
 
 ## [0.8.0] - 2026-12-22
 

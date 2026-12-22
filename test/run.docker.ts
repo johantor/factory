@@ -10,12 +10,14 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { loadConfig, parseConfig, type Config } from '../src/config.ts';
 import { SourceRepo } from '../src/git.ts';
+import { MAX_PARALLEL } from '../src/queue.ts';
 import { run, type Continuation } from '../src/run.ts';
 
 const site = new URL('./site/', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'factory-docker-'));
 const repo = join(dir, 'repo');
-const concurrency = { concurrency: true };
+// As many as the factory allows. Each run takes two of the about 30 networks that Docker has room for.
+const concurrency = { concurrency: MAX_PARALLEL };
 
 // A program on this computer that a run must not reach.
 const host = createServer((_, response) => response.end('host')).listen(0, '0.0.0.0');
@@ -56,12 +58,14 @@ createServer((_, response) => {
   return path;
 }
 
-async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation; pullRequestBranch?: string; plan?: string } = {}) {
+async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation; pullRequestBranch?: string; plan?: string; stopAt?: string } = {}) {
   const id = `factory-test-${name}-${process.pid}`;
   const runDir = join(dir, name);
   const { continues, pullRequestBranch, plan } = options;
-  const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : new AbortController().signal;
-  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, plan, continues, pullRequestBranch, log: () => {}, signal });
+  const stop = new AbortController();
+  const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : stop.signal;
+  const log = (line: string) => void (options.stopAt && line.includes(options.stopAt) && stop.abort());
+  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, plan, continues, pullRequestBranch, log, signal });
   const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' })
     + execFileSync('docker', ['network', 'ls', '-q', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' });
   assert.equal(left, '', 'containers or networks were left behind');
@@ -169,6 +173,15 @@ test('runs', concurrency, async (t) => {
       hand('commit', '-qm', 'fix: by hand again');
       hand('push', '-q');
       assert.match((await answer('round-question-b')).reason, /theirs before$/, 'the pull request wins');
+    }),
+    t.test('finished work survives a problem with its proof, but not a stop', async () => {
+      mkdirSync(join(dir, 'broken-proof'));
+      writeFileSync(join(dir, 'broken-proof/proof'), 'in the way');
+      const { result } = await runOnce('broken-proof', config());
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.match(result.skippedChecks[0]!, /proof could not be collected/);
+      const stopped = await runOnce('stuck-proof', config(), { stopAt: 'Collecting the proof' });
+      assert.deepEqual([stopped.result.outcome, stopped.result.reason], ['failed', 'Stopped by the user']);
     }),
     t.test('a plan that a person sent is where crew looks for it', async () => {
       const { result, runDir } = await runOnce('plan', config(), { plan: 'feature: Show the date!\n\n- id: s1\n  status: pending' });

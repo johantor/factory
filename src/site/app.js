@@ -85,7 +85,7 @@ function steps(item) {
   if (!list.length) return undefined;
   return el('ul', { className: 'steps' }, ...list.map((step) => el('li', {},
     el('span', { textContent: step.id }),
-    el('span', { className: step.status, textContent: STATUS[step.status] ?? step.status }))));
+    el('span', { className: step.status ?? 'pending', textContent: STATUS[step.status ?? 'pending'] ?? step.status }))));
 }
 
 function meta(item, ...parts) {
