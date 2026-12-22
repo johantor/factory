@@ -1,0 +1,33 @@
+name: Bug report
+description: The factory does the wrong thing.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: This repository is public. Leave out customer names, addresses, work item texts and keys.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The steps, and the parts of factory.yml that matter.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The lines that matter from run.log, claude.err or the site.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Factory, Docker, Node and operating system.
+    validations:
+      required: true
