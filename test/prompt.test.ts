@@ -18,7 +18,3 @@ test('feedback comes in as data, one block each', () => {
   assert.match(prompt, /never change the ones that are there/);
   assert.doesNotMatch(prompt, /earlier run that stopped with a question/);
 });
-
-test('says so when the branch lost commits of the earlier run', () => {
-  assert.match(buildPrompt('Do it', 'main', { answers: [], lostCommits: true }), /some of that run's commits are not on it/);
-});

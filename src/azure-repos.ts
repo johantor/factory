@@ -20,6 +20,8 @@ interface Build {
   /** Not there while it runs. */
   result?: string;
   definition: { id: number; name: string };
+  /** What is wrong with the pipeline's own YAML, which fails without a single step. */
+  validationResults?: { result: string; message: string }[];
 }
 
 interface TimelineRecord {
@@ -81,14 +83,14 @@ export function azureRepos({ projectUrl, name }: AzureRepo, token: string): Code
     const failed = newest.filter((build) => build.result === 'failed' && !seen.includes(`build ${build.id}`));
     return Promise.all(failed.map(async (build) => {
       const timeline = await callAzure<{ records: TimelineRecord[] } | undefined>(`${builds}/${build.id}/timeline?api-version=7.1`, token);
-      // A pipeline whose YAML is wrong fails without a single step.
       const tasks = (timeline?.records ?? []).filter((record) => record.type === 'Task' && record.result === 'failed');
       const parts = await Promise.all(tasks.map(async (task) => {
         const errors = (task.issues ?? []).filter((issue) => issue.type === 'error').map((issue) => issue.message);
         const log = task.log && await callAzure<{ value: string[] }>(`${builds}/${build.id}/logs/${task.log.id}?api-version=7.1`, token);
         return [`Step "${task.name}" failed`, ...errors, '', ...(log?.value ?? []).slice(-LOG_LINES)].join('\n');
       }));
-      return { key: `build ${build.id}`, text: [`Build of the pipeline "${build.definition.name}" failed`, ...parts].join('\n\n') };
+      const invalid = (build.validationResults ?? []).filter(({ result }) => result === 'error').map(({ message }) => message);
+      return { key: `build ${build.id}`, text: [`Build of the pipeline "${build.definition.name}" failed`, ...invalid, ...parts].join('\n\n') };
     }));
   }
 

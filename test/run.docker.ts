@@ -145,7 +145,7 @@ test('runs', concurrency, async (t) => {
       hand('add', '-A');
       hand('commit', '-qm', 'fix: by hand again');
       hand('push', '-q');
-      assert.match((await answer('round-question-b')).reason, /told theirs$/, 'the pull request wins, and crew knows');
+      assert.match((await answer('round-question-b')).reason, /theirs$/, 'the pull request wins');
     }),
     t.test('a question before the first commit names no branch', async () => {
       const { result } = await runOnce('early-question', config());

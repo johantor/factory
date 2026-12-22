@@ -38,7 +38,6 @@ case "$prompt" in
   *scenario:early-question*) git checkout -q -b "$branch"; outcome=blocked ;;
   *scenario:blocked*) outcome=blocked; branch= ;;
   *scenario:round-question*'<answer>'*)
-    [[ "$prompt" == *'commits are not on it'* ]] && found+=(told)
     [ -f by-hand-2 ] && found+=(theirs)
     grep -q asked server.mjs && found+=(asked)
     git commit -q --allow-empty -m "feat: answered" ;;

@@ -252,11 +252,11 @@ test('an older failure does not count while a newer build of that pipeline runs'
 
 test('a pipeline that fails without a step still counts', async () => {
   const { azure, feed, item } = setUpPullRequest();
-  azure.builds = [failedBuild(1)];
+  azure.builds = [{ ...failedBuild(1), validationResults: [{ result: 'error', message: 'Unexpected value steps' }] }];
   const answer = globalThis.fetch;
   mock.method(globalThis, 'fetch', async (url: string) => (url.includes('/timeline') ? new Response(null, { status: 204 }) : answer(url)));
   await feed.check();
-  assert.deepEqual(item().continues!.feedback, ['Build of the pipeline "CI" failed']);
+  assert.deepEqual(item().continues!.feedback, ['Build of the pipeline "CI" failed\n\nUnexpected value steps']);
 });
 
 test('a round that is not on the pull request yet starts no other, and still sees the merge', async () => {
