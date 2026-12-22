@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.10.1] - 2026-12-22
+
+### Fixed
+
+- Stop during the start of a run no longer leaves a container or a network behind now and then.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
