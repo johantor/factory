@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factory</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Factory</h1>
+    <p id="summary" role="status">Loading</p>
+    <button id="pause" type="button" hidden></button>
+  </header>
+  <p id="problem" role="alert" hidden></p>
+
+  <main>
+    <section aria-labelledby="running-title">
+      <h2 id="running-title">Running now</h2>
+      <div id="running"></div>
+    </section>
+
+    <section aria-labelledby="queue-title">
+      <h2 id="queue-title">Up next</h2>
+      <ol id="queue"></ol>
+    </section>
+
+    <section aria-labelledby="add-title">
+      <h2 id="add-title">Add work</h2>
+      <form id="add">
+        <label>Repository <select name="repo" required></select></label>
+        <div class="fetch">
+          <label>Work item ID <input name="workItem" inputmode="numeric" pattern="\d*" autocomplete="off"></label>
+          <button id="fetch" type="button">Get the text</button>
+        </div>
+        <label>What crew should do <textarea name="brief" rows="7" required></textarea></label>
+        <button class="primary" type="submit">Add to queue</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="finished-title">
+      <h2 id="finished-title">Finished</h2>
+      <div id="finished"></div>
+    </section>
+  </main>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog">
+      <h2 id="editor-title">Edit the task</h2>
+      <label>What crew should do <textarea name="brief" rows="14" required></textarea></label>
+      <div class="actions">
+        <button class="primary" value="save">Save</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

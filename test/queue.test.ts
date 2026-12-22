@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Queue } from '../src/queue.ts';
+import type { RunResult } from '../src/run.ts';
+import { Worker, type RunItem } from '../src/worker.ts';
+
+const newFile = () => join(mkdtempSync(join(tmpdir(), 'factory-')), 'queue.json');
+const task = (brief: string) => ({ repo: 'site', brief });
+const titles = (queue: Queue) => queue.items.map((item) => `${item.title} ${item.status}`);
+const result = (outcome: RunResult['outcome']): RunResult => ({
+  outcome, reason: '', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+});
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Runs until the test finishes it, or until it is aborted. */
+function manualRuns() {
+  const started: string[] = [];
+  let finish: (outcome: RunResult['outcome']) => void = () => {};
+  const runItem: RunItem = (item, signal) => new Promise((resolve) => {
+    started.push(item.title);
+    finish = (outcome) => resolve(result(outcome));
+    signal.addEventListener('abort', () => resolve(result('failed')));
+  });
+  return { started, runItem, finish: async (outcome: RunResult['outcome']) => { finish(outcome); await settle(); } };
+}
+
+test('add, edit, move and remove survive a restart', () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const [a, b, c] = ['# A', 'B', 'C'].map((brief) => queue.add(task(brief)));
+  queue.move(c!.id, -1);
+  queue.edit(a!.id, 'A2\nmore');
+  queue.remove(b!.id);
+  queue.setPaused(true);
+
+  const restarted = new Queue(file);
+  assert.deepEqual(titles(restarted), ['A2 queued', 'C queued']);
+  assert.equal(restarted.items[0]!.brief, 'A2\nmore');
+  assert.equal(restarted.paused, true);
+});
+
+test('moving past either end changes nothing', () => {
+  const queue = new Queue(newFile());
+  const [a, b] = ['A', 'B'].map((brief) => queue.add(task(brief)));
+  queue.move(a!.id, -1);
+  queue.move(b!.id, 1);
+  assert.deepEqual(titles(queue), ['A queued', 'B queued']);
+});
+
+test('a started item can be neither edited nor removed', () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  queue.take();
+  assert.throws(() => queue.edit(id, 'B'), /already started/);
+  assert.throws(() => queue.remove(id), /Stop the run/);
+});
+
+test('a damaged queue file is refused and left as it is', () => {
+  const file = newFile();
+  writeFileSync(file, '{"items": [');
+  assert.throws(() => new Queue(file));
+  assert.equal(readFileSync(file, 'utf8'), '{"items": [');
+});
+
+test('runs the items one at a time, in order', async () => {
+  const queue = new Queue(newFile());
+  const runs = manualRuns();
+  const worker = new Worker(queue, runs.runItem);
+  for (const brief of ['A', 'B']) queue.add(task(brief));
+  worker.wake();
+  worker.wake();
+  assert.deepEqual(runs.started, ['A']);
+  await runs.finish('go');
+  assert.deepEqual(runs.started, ['A', 'B']);
+  await runs.finish('blocked');
+  assert.deepEqual(titles(queue), ['A finished', 'B finished']);
+});
+
+test('a failed run pauses the queue, a stopped one does not', async () => {
+  const queue = new Queue(newFile());
+  const runs = manualRuns();
+  const worker = new Worker(queue, runs.runItem);
+  const [a] = ['A', 'B', 'C'].map((brief) => queue.add(task(brief)));
+  worker.wake();
+  worker.stop(a!.id);
+  await settle();
+  assert.deepEqual(runs.started, ['A', 'B']);
+  await runs.finish('failed');
+  assert.equal(queue.paused, true);
+  assert.deepEqual(titles(queue), ['A finished', 'B finished', 'C queued']);
+});
+
+test('an error before the run starts is that item\'s result', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  new Worker(queue, () => { throw new Error('no token'); }).wake();
+  await settle();
+  assert.equal(queue.get(id).result?.reason, 'no token');
+});
+
+test('closing the factory puts the run back in its place', async () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const runs = manualRuns();
+  const worker = new Worker(queue, runs.runItem);
+  for (const brief of ['A', 'B']) queue.add(task(brief));
+  worker.wake();
+  await worker.close();
+  assert.deepEqual(titles(new Queue(file)), ['A queued', 'B queued']);
+  assert.deepEqual(runs.started, ['A']);
+});
+
+test('an item that is cut off three times pauses the queue', () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  for (let time = 1; time <= 3; time += 1) {
+    assert.equal(queue.paused, false);
+    assert.ok(queue.take());
+    queue.interrupted(id);
+  }
+  assert.equal(queue.paused, true);
+});

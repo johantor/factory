@@ -1,0 +1,165 @@
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import type { RunResult } from './run.ts';
+
+export interface Item {
+  id: string;
+  repo: string;
+  workItem?: string;
+  title: string;
+  brief: string;
+  status: 'queued' | 'running' | 'finished';
+  addedAt: string;
+  finishedAt?: string;
+  /** Names the run's folder and containers. */
+  runId?: string;
+  /** How often the factory went down during this item. */
+  interruptions: number;
+  result?: RunResult;
+}
+
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief'>;
+
+interface State {
+  paused: boolean;
+  items: Item[];
+}
+
+const MAX_INTERRUPTIONS = 3;
+
+/** A request that does not fit the queue's current state. */
+export class QueueError extends Error {}
+
+/** The work queue. Every change is on disk before the call returns, so a restart loses nothing. */
+export class Queue {
+  private readonly file: string;
+  private readonly state: State;
+
+  constructor(file: string) {
+    this.file = file;
+    // A damaged file throws here: starting empty would overwrite what is left of the queue.
+    this.state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { paused: false, items: [] };
+  }
+
+  get items(): readonly Item[] {
+    return this.state.items;
+  }
+
+  get paused(): boolean {
+    return this.state.paused;
+  }
+
+  get(id: string): Item {
+    const item = this.state.items.find((candidate) => candidate.id === id);
+    if (!item) throw new QueueError('This item is no longer in the queue');
+    return item;
+  }
+
+  add(input: NewItem): Item {
+    const item: Item = {
+      ...input,
+      id: randomBytes(6).toString('hex'),
+      title: titleOf(input.brief),
+      status: 'queued',
+      addedAt: new Date().toISOString(),
+      interruptions: 0,
+    };
+    this.state.items.push(item);
+    this.save();
+    return item;
+  }
+
+  edit(id: string, brief: string): void {
+    const item = this.queued(id);
+    item.brief = brief;
+    item.title = titleOf(brief);
+    this.save();
+  }
+
+  /** Swaps a queued item with the queued item before (-1) or after (1) it. */
+  move(id: string, by: -1 | 1): void {
+    const item = this.queued(id);
+    const queued = this.state.items.filter((candidate) => candidate.status === 'queued');
+    const other = queued[queued.indexOf(item) + by];
+    if (!other) return;
+    const { items } = this.state;
+    const [from, to] = [items.indexOf(item), items.indexOf(other)];
+    items[from] = other;
+    items[to] = item;
+    this.save();
+  }
+
+  remove(id: string): void {
+    const item = this.get(id);
+    if (item.status === 'running') throw new QueueError('Stop the run before you remove it');
+    this.state.items.splice(this.state.items.indexOf(item), 1);
+    this.save();
+  }
+
+  /** Queues a finished item's brief again and keeps the finished one as history. */
+  retry(id: string): Item {
+    const { repo, workItem, brief, status } = this.get(id);
+    if (status !== 'finished') throw new QueueError('This item has not finished yet');
+    return this.add({ repo, workItem, brief });
+  }
+
+  setPaused(paused: boolean): void {
+    this.state.paused = paused;
+    this.save();
+  }
+
+  /** Marks the first queued item as running. */
+  take(): Item | undefined {
+    const item = this.state.items.find((candidate) => candidate.status === 'queued');
+    if (this.paused || !item) return undefined;
+    item.status = 'running';
+    item.runId = `factory-${item.workItem ?? 'task'}-${randomBytes(4).toString('hex')}`;
+    this.save();
+    return item;
+  }
+
+  /**
+   * A failed run pauses the queue: a used-up plan or a broken image would otherwise fail every
+   * item after it as well.
+   */
+  finish(id: string, result: RunResult, options: { pause: boolean }): void {
+    const item = this.get(id);
+    item.status = 'finished';
+    item.finishedAt = new Date().toISOString();
+    item.result = result;
+    if (options.pause) this.state.paused = true;
+    this.save();
+  }
+
+  /** Puts a run that the factory's own stop or crash cut off back in its place, up to a limit. */
+  interrupted(id: string): void {
+    const item = this.get(id);
+    item.interruptions += 1;
+    item.status = 'queued';
+    if (item.interruptions >= MAX_INTERRUPTIONS) this.state.paused = true;
+    this.save();
+  }
+
+  private queued(id: string): Item {
+    const item = this.get(id);
+    if (item.status !== 'queued') throw new QueueError('This item has already started');
+    return item;
+  }
+
+  private save(): void {
+    const temporary = `${this.file}.tmp`;
+    const handle = openSync(temporary, 'w', 0o600);
+    try {
+      writeSync(handle, JSON.stringify(this.state, null, 2));
+      fsyncSync(handle);
+    } finally {
+      closeSync(handle);
+    }
+    renameSync(temporary, this.file);
+  }
+}
+
+function titleOf(brief: string): string {
+  const line = brief.split('\n').find((candidate) => candidate.trim()) ?? '';
+  return line.replace(/^#+\s*/, '').trim().slice(0, 120);
+}

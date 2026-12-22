@@ -2,9 +2,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { before, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { parseConfig, type Config } from '../src/config.ts';
 import { run } from '../src/run.ts';
 
@@ -12,6 +15,10 @@ const site = new URL('./site/', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'factory-docker-'));
 const repo = join(dir, 'repo');
 const concurrency = { concurrency: true };
+
+// A program on this computer that a run must not reach.
+const host = createServer((_, response) => response.end('host')).listen(0, '0.0.0.0');
+let hostPort = 0;
 
 function git(...args: string[]): string {
   return execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { encoding: 'utf8' });
@@ -26,6 +33,7 @@ services:
   store:
     image: nginx:alpine
     prepare: printf prepared > /usr/share/nginx/html/index.html
+env: { HOST_PORT: "${hostPort}" }
 files:
   - { from: ${dir}/data.txt, to: seed/data.txt }
 ${extra}`, dir);
@@ -42,7 +50,11 @@ async function runOnce(name: string, settings: Config, options: { stopAfterMs?: 
   return { result, runDir };
 }
 
-before(() => {
+after(() => host.close());
+
+before(async () => {
+  if (!host.listening) await once(host, 'listening');
+  hostPort = (host.address() as AddressInfo).port;
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
   process.env.FACTORY_ADO_TOKEN = 'must-stay-outside';
   process.env.ANTHROPIC_API_KEY = 'test-key';

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CLAUDE_LOGINS, type Config } from './config.ts';
 import { SourceRepo } from './git.ts';
@@ -30,17 +30,24 @@ export interface RunInput {
   signal: AbortSignal;
 }
 
+const PLAN_REFRESH_MS = 10_000;
 const TOOLS = [
   'Agent', 'Skill', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'TodoWrite', 'ToolSearch', 'SendMessage',
   'Bash', 'mcp__playwright',
 ];
 
 /** Takes one work item through crew in a container. Everything worth keeping ends up in `runDir`. */
-export async function run(input: RunInput): Promise<RunResult> {
-  const { id, config, runDir, log } = input;
+export async function run(options: RunInput): Promise<RunResult> {
+  const { id, config, runDir } = options;
   const started = Date.now();
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(runDir, 'brief.md'), input.brief);
+  writeFileSync(join(runDir, 'brief.md'), options.brief);
+  const log = (line: string) => {
+    const stamped = `${new Date().toISOString().slice(11, 19)} ${line}`;
+    appendFileSync(join(runDir, 'run.log'), `${stamped}\n`);
+    options.log(stamped);
+  };
+  const input = { ...options, log };
 
   const timeLimit = AbortSignal.timeout(config.limits.minutes * 60_000);
   const sandbox = new Sandbox(id, AbortSignal.any([input.signal, timeLimit]));
@@ -117,6 +124,12 @@ async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promi
 async function runCrew(input: RunInput, sandbox: Sandbox) {
   const { id, config, runDir } = input;
   const events = join(runDir, 'events.jsonl');
+  // Without the signal: after a stop or at the time limit, the plan is what is left to look at.
+  const outside = new Sandbox(id);
+  let saving = Promise.resolve();
+  const refresh = setInterval(() => {
+    saving = saving.then(() => savePlans(outside, runDir)).catch(() => {});
+  }, PLAN_REFRESH_MS);
   try {
     const claude = await sandbox.agent(claudeCommand(config), {
       input: buildPrompt(input.brief, config.baseBranch),
@@ -126,8 +139,9 @@ async function runCrew(input: RunInput, sandbox: Sandbox) {
     });
     writeFileSync(join(runDir, 'claude.err'), claude.stderr);
   } finally {
-    // Without the signal: after a stop or at the time limit, the plan is what is left to look at.
-    await savePlans(new Sandbox(id), runDir);
+    clearInterval(refresh);
+    await saving;
+    await savePlans(outside, runDir);
   }
   return readSession(events);
 }

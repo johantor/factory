@@ -1,49 +1,121 @@
 #!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { loadAccessKey } from './access.ts';
 import { fetchBrief } from './azure-boards.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
+import { Queue } from './queue.ts';
 import { run, type RunResult } from './run.ts';
+import { Sandbox } from './sandbox.ts';
+import { createSite } from './server.ts';
+import { Worker } from './worker.ts';
 
-const USAGE = `usage: factory run <work item ID> --repo <folder with factory.yml>
+const USAGE = `usage: factory start [--lan]
+       factory run <work item ID> --repo <folder with factory.yml>
        factory run --brief <file> --repo <folder with factory.yml>`;
+
+const HOME = process.env.FACTORY_HOME ?? join(homedir(), '.factory');
+const REPOS = join(HOME, 'repos');
+const PORT = Number(process.env.FACTORY_PORT ?? 4700);
+
+const runDir = (runId: string) => join(HOME, 'runs', runId);
 
 async function main(): Promise<number> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { repo: { type: 'string' }, brief: { type: 'string' } },
+    options: { repo: { type: 'string' }, brief: { type: 'string' }, lan: { type: 'boolean', default: false } },
   });
   const [command, item, ...rest] = positionals;
-  if (command !== 'run' || !values.repo || rest.length || Boolean(item) === Boolean(values.brief)) throw new Error(USAGE);
+  if (command === 'start' && !item && !values.repo && !values.brief) return start(values.lan);
+  const oneTask = Boolean(item) !== Boolean(values.brief);
+  if (command !== 'run' || !values.repo || !oneTask || rest.length || values.lan) throw new Error(USAGE);
   if (item && !/^\d+$/.test(item)) throw new Error(`"${item}" is not a work item ID`);
+  return runOnce(values.repo, item, values.brief);
+}
 
-  const config = loadConfig(values.repo);
-  const login = CLAUDE_LOGINS[config.claudeLogin];
-  if (!process.env[login]) {
-    const source = config.claudeLogin === 'subscription' ? 'the token that `claude setup-token` prints' : 'your API key';
-    throw new Error(`Set ${login} to ${source} (claudeLogin is ${config.claudeLogin})`);
+/** Serves the site and works through the queue until it is told to stop. */
+async function start(lan: boolean): Promise<number> {
+  mkdirSync(REPOS, { recursive: true, mode: 0o700 });
+  const key = loadAccessKey(join(HOME, 'access-key'));
+  const queue = new Queue(join(HOME, 'queue.json'));
+  const worker = new Worker(queue, (item, signal) => {
+    const config = loadConfig(join(REPOS, item.repo));
+    checkLogin(config);
+    console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
+    return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), log: () => {}, signal });
+  });
+  const site = createSite({
+    key,
+    queue,
+    worker,
+    runDir,
+    repos: () => readdirSync(REPOS).filter((name) => existsSync(join(REPOS, name, 'factory.yml'))).sort(),
+    readBrief: (repo, workItem) => readWorkItem(loadConfig(join(REPOS, repo)), workItem),
+  });
+
+  // The port is also the lock: a second factory fails here, before it touches the first one's run.
+  await new Promise<void>((resolve, reject) => {
+    site.once('error', reject);
+    site.listen(PORT, lan ? '0.0.0.0' : '127.0.0.1', resolve);
+  });
+  console.log('Open the factory with one of these links. Each one logs a browser in, so keep them private.');
+  for (const host of ['localhost', ...(lan ? lanAddresses() : [])]) console.log(`  http://${host}:${PORT}/?key=${key}`);
+
+  // A run that is still marked as running was cut off by a crash or a power cut.
+  for (const item of queue.items.filter((candidate) => candidate.status === 'running')) {
+    console.log(`"${item.title}" was cut off; it goes back in the queue`);
+    await new Sandbox(item.runId!).remove();
+    queue.interrupted(item.id);
   }
-  const brief = values.brief ? readFileSync(values.brief, 'utf8') : await readWorkItem(config, item!);
-  const id = `factory-${item ?? 'brief'}-${randomBytes(4).toString('hex')}`;
-  const runDir = join(process.env.FACTORY_HOME ?? join(homedir(), '.factory'), 'runs', id);
+  worker.wake();
+
+  await new Promise<void>((resolve) => {
+    for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => resolve());
+  });
+  console.log('Stopping; an unfinished run goes back in the queue');
+  site.close();
+  site.closeAllConnections();
+  await worker.close();
+  return 0;
+}
+
+function lanAddresses(): string[] {
+  return Object.entries(networkInterfaces())
+    .filter(([name]) => !/^(docker|br-|veth)/.test(name))
+    .flatMap(([, addresses]) => addresses ?? [])
+    .filter((address) => address.family === 'IPv4' && !address.internal)
+    .map((address) => address.address);
+}
+
+async function runOnce(repo: string, item: string | undefined, briefFile: string | undefined): Promise<number> {
+  const config = loadConfig(repo);
+  checkLogin(config);
+  const brief = briefFile ? readFileSync(briefFile, 'utf8') : await readWorkItem(config, item!);
+  const id = `factory-${item ?? 'task'}-${randomBytes(4).toString('hex')}`;
 
   // The first Ctrl+C stops the run and cleans up; the second one ends the process.
   const stop = new AbortController();
   for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => stop.abort());
 
-  const log = (line: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`);
-  log(`Run folder: ${runDir}`);
-  const result = await run({ id, config, brief, runDir, log, signal: stop.signal });
+  console.log(`Run folder: ${runDir(id)}`);
+  const result = await run({ id, config, brief, runDir: runDir(id), log: (line) => console.log(line), signal: stop.signal });
   print(result, config);
   return result.outcome === 'go' ? 0 : 1;
 }
 
-function readWorkItem(config: Config, id: string): Promise<string> {
+function checkLogin({ claudeLogin }: Config): void {
+  const name = CLAUDE_LOGINS[claudeLogin];
+  if (process.env[name]) return;
+  const source = claudeLogin === 'subscription' ? 'the token that `claude setup-token` prints' : 'your API key';
+  throw new Error(`Set ${name} to ${source} (claudeLogin is ${claudeLogin})`);
+}
+
+async function readWorkItem(config: Config, id: string): Promise<string> {
   const token = process.env.FACTORY_ADO_TOKEN;
-  if (!config.azureBoards) throw new Error('factory.yml has no azureBoards; use --brief');
+  if (!config.azureBoards) throw new Error('factory.yml has no azureBoards, so there are no work items to read');
   if (!token) throw new Error('Set FACTORY_ADO_TOKEN to an Azure DevOps token that can read work items and code');
   return fetchBrief(config.azureBoards, id, token);
 }

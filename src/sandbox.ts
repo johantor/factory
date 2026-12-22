@@ -32,7 +32,10 @@ export class Sandbox {
   }
 
   async start(config: Config): Promise<void> {
-    await this.docker('network', 'create', '--internal', ...this.label(), this.id);
+    // Isolated: an internal network still has an address on this computer, and with it a way to
+    // every program here that listens on all interfaces. Needs Docker 28.
+    const isolated = ['--internal', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated'];
+    await this.docker('network', 'create', ...isolated, ...this.label(), this.id);
     await this.docker('network', 'create', ...this.label(), `${this.id}-out`);
     await this.startProxy(['api.anthropic.com', ...config.allowHosts]);
     await Promise.all(config.services.map((service) => this.startService(service)));

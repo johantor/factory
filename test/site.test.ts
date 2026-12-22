@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { parseActivity, parseSteps } from '../src/progress.ts';
+import { Queue } from '../src/queue.ts';
+import { createSite } from '../src/server.ts';
+import { Worker } from '../src/worker.ts';
+
+const key = 'k'.repeat(24);
+const dir = mkdtempSync(join(tmpdir(), 'factory-'));
+const queue = new Queue(join(dir, 'queue.json'));
+const worker = new Worker(queue, () => new Promise(() => {}));
+const site = createSite({
+  key, queue, worker,
+  repos: () => ['site'],
+  readBrief: async (repo, workItem) => `# Bug ${workItem} in ${repo}`,
+  runDir: () => dir,
+});
+let origin = '';
+
+before(async () => {
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  queue.setPaused(true);
+});
+after(() => site.close());
+
+function send(method: string, path: string, body?: object, headers: Record<string, string> = {}) {
+  return fetch(origin + path, {
+    method,
+    redirect: 'manual',
+    headers: { cookie: `factory-key=${key}`, origin, ...headers },
+    body: body && JSON.stringify(body),
+  });
+}
+
+test('without the key there is only the login page', async () => {
+  for (const cookie of ['', 'factory-key=wrong', `factory-key=${'x'.repeat(24)}`]) {
+    assert.equal((await send('GET', '/api/state', undefined, { cookie })).status, 401);
+    assert.equal((await send('POST', '/api/items', { repo: 'site', brief: 'x' }, { cookie })).status, 401);
+  }
+  const page = await send('GET', '/', undefined, { cookie: '' });
+  assert.equal(page.status, 401);
+  assert.match(await page.text(), /Access key/);
+  assert.equal((await send('GET', '/?key=wrong', undefined, { cookie: '' })).status, 401);
+});
+
+test('the link logs in and drops the key from the address', async () => {
+  const response = await send('GET', `/?key=${key}`, undefined, { cookie: '' });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), '/');
+  assert.match(response.headers.get('set-cookie')!, /HttpOnly; SameSite=Strict/);
+});
+
+test('another site cannot change anything, even with the cookie', async () => {
+  const response = await send('POST', '/api/items', { repo: 'site', brief: 'x' }, { origin: 'http://evil.example' });
+  assert.equal(response.status, 403);
+  assert.equal(queue.items.length, 0);
+});
+
+test('adds, edits, orders and removes items', async () => {
+  const add = async (brief: string) => (await (await send('POST', '/api/items', { repo: 'site', brief })).json()).id;
+  const [a, b] = [await add('A'), await add('B')];
+  await send('POST', `/api/items/${b}/up`);
+  await send('PATCH', `/api/items/${a}`, { brief: 'A2' });
+  const { items } = await (await send('GET', '/api/state')).json();
+  assert.deepEqual(items.map((item: { title: string }) => item.title), ['B', 'A2']);
+  await send('DELETE', `/api/items/${a}`);
+  await send('DELETE', `/api/items/${b}`);
+  assert.equal(queue.items.length, 0);
+});
+
+test('reads the text of a work item', async () => {
+  const response = await send('POST', '/api/brief', { repo: 'site', workItem: '7' });
+  assert.deepEqual(await response.json(), { brief: '# Bug 7 in site' });
+});
+
+test('refuses bad input with a message', async () => {
+  for (const [body, message] of [
+    [{ repo: '../etc', brief: 'x' }, /no repository named/],
+    [{ repo: 'site', brief: ' ' }, /brief is empty/],
+    [{ repo: 'site', brief: 'x', workItem: '1/2' }, /is a number/],
+  ] as const) {
+    const response = await send('POST', '/api/items', body);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, message);
+  }
+  assert.equal((await send('DELETE', '/api/items/abc')).status, 400);
+  assert.equal((await send('GET', '/api/nothing')).status, 404);
+});
+
+test('shows a run while its files are half-written', async () => {
+  writeFileSync(join(dir, 'plan-date.md'), 'feature: date\n\n- id: view\n  status: in-pro');
+  writeFileSync(join(dir, 'events.jsonl'), '{"type":"assistant","message":{"content":[{"type":"text","text":"Planning"}]}}\n{"type":"ass');
+  const { id } = queue.add({ repo: 'site', brief: 'A' });
+  await send('POST', '/api/resume');
+  const { items } = await (await send('GET', '/api/state')).json();
+  assert.equal(items[0].id, id);
+  assert.equal(items[0].status, 'running');
+  assert.deepEqual(items[0].progress, { steps: [{ id: 'view', status: 'in-pro' }], log: [], activity: ['Planning'] });
+});
+
+test('reads the steps from the shapes a plan takes', () => {
+  const plan = [
+    'feature: date', 'work-item: 7',
+    '## Step', '- **id:** `date-view`', '  - **status:** `done`', '  - depends-on: independent', '  - worker: crew:frontend',
+    '- id: tests', '  status: in-progress (attempt 2)', '  agent-id: a1',
+  ].join('\n');
+  assert.deepEqual(parseSteps(plan), [
+    { id: 'date-view', status: 'done', worker: 'crew:frontend' },
+    { id: 'tests', status: 'in-progress' },
+  ]);
+});
+
+test('names tool calls by what they do', () => {
+  const event = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: '/work/a.cs' } }] } };
+  assert.deepEqual(parseActivity(JSON.stringify(event)), ['Read: /work/a.cs']);
+});
