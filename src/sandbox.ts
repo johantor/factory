@@ -15,13 +15,14 @@ const SERVICE_READY_MS = 5 * 60_000;
  */
 export class Sandbox {
   private readonly id: string;
-  private readonly signal?: AbortSignal;
+  private readonly signal: AbortSignal;
+  /** Ends what is still under way when the run is removed, such as the download for another service. */
+  private readonly over = new AbortController();
   private readonly creating: Promise<string>[] = [];
-  private removing = false;
 
   constructor(id: string, signal?: AbortSignal) {
     this.id = id;
-    this.signal = signal;
+    this.signal = AbortSignal.any([this.over.signal, ...(signal ? [signal] : [])]);
   }
 
   /** Builds the base image and the repo's image on top of it. Docker's cache makes a repeat cheap. */
@@ -136,7 +137,7 @@ export class Sandbox {
 
   /** Removes every container and network of this run. Ignores the signal, so it also works after a stop. */
   async remove(): Promise<void> {
-    this.removing = true;
+    this.over.abort();
     await Promise.allSettled(this.creating);
     const filter = ['--filter', `label=factory.run=${this.id}`];
     const containers = (await exec('docker', ['ps', '-aq', ...filter])).split('\n').filter(Boolean);
@@ -165,13 +166,11 @@ export class Sandbox {
 
   /** Not cut off by a stop: Docker would still finish it, after `remove` has looked for what to remove. */
   private async create(...args: string[]): Promise<void> {
-    this.signal?.throwIfAborted();
-    // Another service can fail while this one was downloading.
-    if (this.removing) throw new Error('The run is over');
-    const created = exec('docker', args);
+    this.signal.throwIfAborted();
+    const created = exec('docker', args, { detached: true });
     this.creating.push(created);
     await created;
-    this.signal?.throwIfAborted();
+    this.signal.throwIfAborted();
   }
 
   private docker(...args: string[]): Promise<string> {
