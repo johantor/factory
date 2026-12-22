@@ -15,11 +15,14 @@ const SERVICE_READY_MS = 5 * 60_000;
  */
 export class Sandbox {
   private readonly id: string;
-  private readonly signal?: AbortSignal;
+  private readonly signal: AbortSignal;
+  /** Ends what is still under way when the run is removed, such as the download for another service. */
+  private readonly over = new AbortController();
+  private readonly creating: Promise<string>[] = [];
 
   constructor(id: string, signal?: AbortSignal) {
     this.id = id;
-    this.signal = signal;
+    this.signal = AbortSignal.any([this.over.signal, ...(signal ? [signal] : [])]);
   }
 
   /** Builds the base image and the repo's image on top of it. Docker's cache makes a repeat cheap. */
@@ -35,15 +38,15 @@ export class Sandbox {
     // Isolated: an internal network still has an address on this computer, and with it a way to
     // every program here that listens on all interfaces. Needs Docker 28.
     const isolated = ['--internal', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated'];
-    await this.docker('network', 'create', ...isolated, ...this.label(), this.id);
-    await this.docker('network', 'create', ...this.label(), `${this.id}-out`);
+    await this.create('network', 'create', ...isolated, ...this.label(), this.id);
+    await this.create('network', 'create', ...this.label(), `${this.id}-out`);
     await this.startProxy(['api.anthropic.com', ...config.allowHosts]);
     await Promise.all(config.services.map((service) => this.startService(service)));
     await this.startAgent(config);
   }
 
   private async startProxy(hosts: string[]): Promise<void> {
-    await this.docker(
+    await this.create(
       'create', ...this.names('egress'), ...this.locked(), '--memory', '256m',
       '-e', `ALLOW_HOSTS=${hosts.join(',')}`, BASE_IMAGE, 'node', '/opt/factory/egress-proxy.mjs',
     );
@@ -53,7 +56,10 @@ export class Sandbox {
 
   private async startService(service: Service): Promise<void> {
     const name = this.container(service.name);
-    await this.docker('run', '--detach', ...this.names(service.name), ...envArgs(service.env), service.image);
+    // Apart from the start, since a stop must not wait for a download.
+    const local = await tryExec('docker', ['image', 'inspect', service.image], { signal: this.signal });
+    if (local.code !== 0) await this.docker('pull', '--quiet', service.image);
+    await this.create('run', '--detach', ...this.names(service.name), ...envArgs(service.env), service.image);
     await this.copyFiles(name, service.files, '/');
     if (service.ready) await this.waitUntilReady(name, service.ready);
     if (service.prepare) await this.docker('exec', name, 'sh', '-c', service.prepare);
@@ -81,7 +87,7 @@ export class Sandbox {
       HTTPS_PROXY: PROXY, https_proxy: PROXY, HTTP_PROXY: PROXY, http_proxy: PROXY,
       NO_PROXY: noProxy, no_proxy: noProxy,
     };
-    await this.docker(
+    await this.create(
       'run', '--detach', '--init', ...this.names('agent'), ...this.locked(),
       // For the root `chown` in copyToAgent. The agent user holds no capability and cannot gain one.
       '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE',
@@ -131,6 +137,8 @@ export class Sandbox {
 
   /** Removes every container and network of this run. Ignores the signal, so it also works after a stop. */
   async remove(): Promise<void> {
+    this.over.abort();
+    await Promise.allSettled(this.creating);
     const filter = ['--filter', `label=factory.run=${this.id}`];
     const containers = (await exec('docker', ['ps', '-aq', ...filter])).split('\n').filter(Boolean);
     if (containers.length) await exec('docker', ['rm', '--force', '--volumes', ...containers]);
@@ -154,6 +162,15 @@ export class Sandbox {
 
   private locked(): string[] {
     return ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '4096'];
+  }
+
+  /** Not cut off by a stop: Docker would still finish it, after `remove` has looked for what to remove. */
+  private async create(...args: string[]): Promise<void> {
+    this.signal.throwIfAborted();
+    const created = exec('docker', args, { detached: true });
+    this.creating.push(created);
+    await created;
+    this.signal.throwIfAborted();
   }
 
   private docker(...args: string[]): Promise<string> {

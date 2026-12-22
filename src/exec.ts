@@ -8,6 +8,8 @@ export interface ExecOptions {
   /** Write stdout to this file instead of returning it. */
   stdoutFile?: string;
   signal?: AbortSignal;
+  /** In a process group of its own, so that Ctrl-C in the terminal does not reach it. */
+  detached?: boolean;
 }
 
 export interface ExecResult {
@@ -23,6 +25,7 @@ export async function tryExec(command: string, args: string[], options: ExecOpti
     env: { ...process.env, ...options.env },
     stdio: ['pipe', 'pipe', 'pipe'],
     signal: options.signal,
+    detached: options.detached,
   });
   const exited = new Promise<number>((resolve, reject) => {
     child.on('error', reject);
