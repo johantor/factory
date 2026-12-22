@@ -55,6 +55,8 @@ issues, and `people` holds user names. `examples/node` shows it. This differs fr
 - With `azureBoards` and a repository on GitHub, `people` needs both names of a person: the sign-in address and the user name.
 - Only GitHub Actions counts as a build. Other checks do not send a pull request back to crew.
 - A picture of the proof is a commit under `refs/factory/proof/`, on no branch. In a public repository everyone can see it.
+- Crew reads the text of an issue as it was typed, with what the page hides, such as an HTML comment. Look at it
+  under **Edit** before you approve what a stranger wrote.
 - Every comment by a listed person counts, except an approving review. Only comments on a line can be resolved first.
 - Merging closes the issue only when `baseBranch` is the repository's default branch.
 - In a private repository on GitHub's free plan there are no drafts, so the title starts with `Draft:`.
@@ -112,7 +114,7 @@ not out of a picture.
 Every five minutes the factory looks at its open pull requests. These send the work back to crew:
 
 - a failed build of the pull request, with the errors and the end of the log of each failed step;
-- a comment that is not resolved, by someone under `people`. The factory waits until the last comment is
+- a comment that is not resolved, last written or edited by someone under `people`. The factory waits until the last comment is
   ten minutes old, so write all of them first.
 
 Crew goes on from the pull request's branch as it is then, your own commits included. New commits go on top,

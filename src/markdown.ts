@@ -4,7 +4,7 @@
  * space stops all three, and reads the same in code.
  */
 export function harmless(text: string): string {
-  return text.replace(/!(?=\[)|<(?=[a-z/!?])|(?<!\w)@(?=[a-z\d])/gi, '$&\u200b');
+  return text.replace(/!(?=\[)|<(?=[a-z/!?])|@(?=[a-z\d<])|&(?=#)/gi, '$&\u200b');
 }
 
 /** A fence that the text cannot close. */

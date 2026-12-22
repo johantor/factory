@@ -25,9 +25,7 @@ interface Remark {
   body: string;
   isMinimized: boolean;
   createdAt: string;
-  /** Null while its author has not submitted it: the token can belong to that author. */
-  publishedAt: string | null;
-  /** Only a review has it. */
+  /** Only a review and a comment on a line have it. */
   state?: string;
   author: { login: string } | null;
   /** Anyone who may write to the repository can change someone else's comment. */
@@ -40,18 +38,20 @@ interface Remarks {
   reviewThreads: { nodes: { isResolved: boolean; path: string; line: number | null; comments: { nodes: Remark[] } }[] };
 }
 
-const REMARK = 'id body isMinimized createdAt publishedAt author { login } editor { login }';
+const REMARK = 'id body isMinimized createdAt author { login } editor { login }';
 const REMARKS = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       comments(last: 100) { nodes { ${REMARK} } }
       reviews(last: 100) { nodes { ${REMARK} state } }
-      reviewThreads(last: 100) { nodes { isResolved path line comments(last: 50) { nodes { ${REMARK} } } } }
+      reviewThreads(last: 100) { nodes { isResolved path line comments(last: 50) { nodes { ${REMARK} state } } } }
     }
   }
 }`;
 /** Marks the factory's own comments, since its token can belong to someone under `people`. */
 const OWN = '<!-- factory -->';
+/** A review that approves, one that no longer counts, and one that is not sent yet: the token can belong to its author. */
+const IGNORED = ['APPROVED', 'DISMISSED', 'PENDING'];
 const FAILED = ['failure', 'timed_out', 'startup_failure'];
 const LOG_LINES = 60;
 /** GitHub refuses a text above 65,536 characters. */
@@ -65,8 +65,8 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
     const { repository } = await queryGitHub<{ repository: { pullRequest: Remarks } }>(REMARKS, { ...repo, number: id }, token);
     const { comments, reviews, reviewThreads } = repository.pullRequest;
     const toFeedback = (remark: Remark, place = ''): Feedback[] => {
-      if (!remark.body.trim() || remark.isMinimized || !remark.publishedAt || remark.body.startsWith(OWN)) return [];
-      if (remark.state === 'APPROVED') return [];
+      if (!remark.body.trim() || remark.isMinimized || remark.body.startsWith(OWN)) return [];
+      if (IGNORED.includes(remark.state ?? '')) return [];
       return [{ key: `comment ${remark.id}`, text: place + remark.body, by: (remark.editor ?? remark.author)?.login ?? '', at: remark.createdAt }];
     };
     return [
@@ -105,7 +105,7 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
         head: request.branch,
         base: request.baseBranch,
         title: request.title,
-        body: request.description.slice(0, MAX_BODY) + (request.workItem ? `\n\n${linkTo(request.workItem)}` : ''),
+        body: shorten(request.description) + (request.workItem ? `\n\n${linkTo(request.workItem)}` : ''),
         draft: request.draft,
       };
       const { number, html_url: url } = existing ?? await callGitHub<Pull>(`${api}/pulls`, token, pull).catch((error: Error) => {
@@ -116,7 +116,7 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
       return { id: number, url };
     },
     async comment(id, text) {
-      await callGitHub(`${api}/issues/${id}/comments`, token, { body: `${OWN}\n${text.slice(0, MAX_BODY)}` });
+      await callGitHub(`${api}/issues/${id}/comments`, token, { body: `${OWN}\n${shorten(text)}` });
     },
     async attach(id, file, content) {
       // The API takes no attachments. A commit under a ref of its own is on no branch and starts no workflow.
@@ -142,4 +142,8 @@ function endOfFailure(log: string): string {
   const lines = log.trimEnd().split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, ''));
   const end = lines.findLastIndex((line) => line.startsWith('##[error]')) + 1 || lines.length;
   return lines.slice(Math.max(0, end - LOG_LINES), end).join('\n');
+}
+
+function shorten(text: string): string {
+  return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}\n\n… cut, the rest is in the run folder` : text;
 }

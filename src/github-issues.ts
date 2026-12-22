@@ -31,9 +31,7 @@ export function gitHubIssues(repo: GitHubRepo, token: string): Tracker {
     async read(id) {
       const { repository } = await queryGitHub<{ repository: { issue: Issue } }>(ISSUE, { ...repo, number: Number(id) }, token);
       const { issue } = repository;
-      // Nobody sees an HTML comment on the page, so nobody approves it.
-      const body = issue.body.replace(/<!--[^]*?(-->|$)/g, '').trim();
-      return { brief: `# Issue ${id}: ${issue.title}\n\n${body}`.trim() + '\n', changedBy: lastChangedBy(issue) };
+      return { brief: `# Issue ${id}: ${issue.title}\n\n${issue.body.trim()}`.trim() + '\n', changedBy: lastChangedBy(issue) };
     },
     async query(label) {
       const ids: string[] = [];
