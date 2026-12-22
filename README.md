@@ -9,7 +9,7 @@ Repos. It has not been tried yet with the real Claude or a real Azure DevOps pro
 
 ## Run it
 
-You need Docker 28 or later, git and Node 22.18 or later. The repository you point it at needs a committed
+You need Docker 28 or later, git and Node 26 or later. The repository you point it at needs a committed
 `.claude/crew.md` (`/crew:init` writes one).
 
 ```bash

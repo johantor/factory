@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.4.0] - 2026-12-22
+
+### Changed
+
+- The factory needs Node 26 or later. Runs keep the Node version of their own image.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
