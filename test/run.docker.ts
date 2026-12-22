@@ -1,0 +1,100 @@
+// Runs the factory against real containers, with a stand-in for Claude. Needs Docker.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { before, test } from 'node:test';
+import { parseConfig, type Config } from '../src/config.ts';
+import { run } from '../src/run.ts';
+
+const site = new URL('./site/', import.meta.url).pathname;
+const dir = mkdtempSync(join(tmpdir(), 'factory-docker-'));
+const repo = join(dir, 'repo');
+const concurrency = { concurrency: true };
+
+function git(...args: string[]): string {
+  return execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { encoding: 'utf8' });
+}
+
+function config(extra = ''): Config {
+  return parseConfig(`
+repo: ${repo}
+baseBranch: main
+dockerfile: ${site}Dockerfile
+services:
+  store:
+    image: nginx:alpine
+    prepare: printf prepared > /usr/share/nginx/html/index.html
+files:
+  - { from: ${dir}/data.txt, to: seed/data.txt }
+${extra}`, dir);
+}
+
+async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number } = {}) {
+  const id = `factory-test-${name}-${process.pid}`;
+  const runDir = join(dir, name);
+  const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : new AbortController().signal;
+  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, log: () => {}, signal });
+  const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' })
+    + execFileSync('docker', ['network', 'ls', '-q', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' });
+  assert.equal(left, '', 'containers or networks were left behind');
+  return { result, runDir };
+}
+
+before(() => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
+  process.env.FACTORY_ADO_TOKEN = 'must-stay-outside';
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  cpSync(`${site}crew.md`, join(repo, '.claude/crew.md'));
+  cpSync(`${site}server.mjs`, join(repo, 'server.mjs'));
+  writeFileSync(join(dir, 'data.txt'), 'seeded');
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'Initial site');
+});
+
+test('runs', concurrency, async (t) => {
+  await Promise.all([
+    t.test('go: brings the commits, the plan and the result out, and keeps the rest in', async () => {
+      const { result, runDir } = await runOnce('go', config('pages: [/]'));
+      assert.equal(result.outcome, 'go', result.reason);
+      assert.equal(result.reason, 'claude-token no-remote files service proxy-refused no-direct-route');
+      assert.match(result.commits.join(), /^\w+ feat: show the date$/);
+      assert.match(result.stat, /server\.mjs/);
+      assert.deepEqual(result.refusedRequests, ['refused example.com:443']);
+      assert.equal(result.usd, 0.25);
+      assert.equal(readFileSync(join(runDir, 'plan-date.md'), 'utf8'), 'feature: date\n');
+      assert.equal(JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')).outcome, 'go');
+      assert.equal(git('branch', '--format=%(refname:short)').trim(), 'main');
+    }),
+    t.test('blocked: reported without a branch, on the API key alone when the repo asks for it', async () => {
+      const { result } = await runOnce('blocked', config('claudeLogin: api-key'));
+      assert.match(result.reason, /^api-key no-remote/);
+      assert.equal(result.outcome, 'blocked');
+      assert.equal(result.branch, undefined);
+    }),
+    t.test('go without commits: failed', async () => {
+      const { result } = await runOnce('no-commits', config());
+      assert.equal(result.outcome, 'failed');
+      assert.match(result.reason, /no new commits/);
+    }),
+    t.test('a page that fails stops the run before crew starts', async () => {
+      const { result, runDir } = await runOnce('page', config('pages: [/, /broken]'));
+      assert.equal(result.outcome, 'failed');
+      assert.match(result.reason, /200 \/\n500 \/broken/);
+      assert.equal(existsSync(join(runDir, 'events.jsonl')), false);
+    }),
+    t.test('the time limit ends the run and keeps the plan', async () => {
+      const { result, runDir } = await runOnce('hang', config('limits: { minutes: 0.75 }'));
+      assert.equal(result.outcome, 'failed');
+      assert.match(result.reason, /0\.75 minute limit/);
+      assert.ok(existsSync(join(runDir, 'plan-date.md')));
+    }),
+    t.test('a stop during the start leaves nothing behind', async () => {
+      const { result } = await runOnce('stop', config(), { stopAfterMs: 4000 });
+      assert.equal(result.reason, 'Stopped by the user');
+    }),
+  ]);
+});

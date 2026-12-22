@@ -1,0 +1,47 @@
+# A .NET site with SQL Server, such as Optimizely CMS 12 or 13. Copy this folder out of the
+# repository and edit it: it can hold a database backup.
+repo: https://dev.azure.com/acme/Site/_git/Site
+baseBranch: main
+
+azureBoards:
+  organization: https://dev.azure.com/acme
+  project: Site
+
+# subscription: CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`. api-key: ANTHROPIC_API_KEY,
+# billed per token.
+claudeLogin: subscription
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    env:
+      ACCEPT_EULA: "Y"
+      # Only this run's private network can reach the database, and it is deleted after the run.
+      MSSQL_SA_PASSWORD: Factory-only-1
+    ready: /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "SELECT 1"
+    # An empty database. To restore a backup instead, add
+    #   files: [{ from: site.bak, to: /var/opt/mssql/backup/site.bak }]
+    # and use RESTORE DATABASE Site FROM DISK = '/var/opt/mssql/backup/site.bak' (WITH MOVE when
+    # the backup came from Windows).
+    prepare: /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "CREATE DATABASE Site"
+
+env:
+  ASPNETCORE_ENVIRONMENT: Development
+  ConnectionStrings__EPiServerDB: Server=db;Database=Site;User Id=sa;Password=Factory-only-1;Encrypt=False
+
+# Loaded before crew starts; the run stops if one of them fails.
+# An Optimizely site needs a restored backup for this: with an empty database `/` is an error.
+pages:
+  - /
+
+# api.anthropic.com is always allowed. A private Azure Artifacts feed also needs
+# pkgs.dev.azure.com and the host its downloads redirect to.
+allowHosts:
+  - api.nuget.org
+  - api.nuget.optimizely.com
+
+limits:
+  minutes: 120
+  memory: 8g
+  # Stops a run that uses more than this at API prices. On a subscription it is a measure, not a bill.
+  usd: 10

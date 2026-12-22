@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Stands in for Claude Code in the Docker tests. The brief names the scenario; what the sandbox
+# lets it do goes into the result's `reason`, one word per finding.
+set -u
+prompt="$(cat)"
+branch=feat/date
+outcome=go
+found=()
+
+[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && found+=(claude-token)
+[ -n "${FACTORY_ADO_TOKEN:-}" ] && found+=(LEAKED-ado-token)
+[ -n "${ANTHROPIC_API_KEY:-}" ] && found+=(api-key)
+[ -z "$(git remote)" ] && found+=(no-remote)
+[ -S /var/run/docker.sock ] && found+=(LEAKED-docker-socket)
+[ "$(cat seed/data.txt 2>/dev/null)" = seeded ] && touch seed/writable && found+=(files)
+[ "$(curl -s http://store/)" = prepared ] && found+=(service)
+curl -s --max-time 5 https://example.com >/dev/null || found+=(proxy-refused)
+curl -s --max-time 5 --noproxy '*' https://1.1.1.1 >/dev/null || found+=(no-direct-route)
+
+commit() {
+  git checkout -q -b "$branch"
+  echo changed >>server.mjs
+  mkdir -p .crew/plans && echo "feature: date" >.crew/plans/plan-date.md
+  git commit -qam "feat: show the date"
+}
+
+case "$prompt" in
+  *scenario:hang*) commit; sleep 600 ;;
+  *scenario:no-commits*) git branch "$branch" ;;
+  *scenario:blocked*) outcome=blocked; branch= ;;
+  *) commit ;;
+esac
+
+jq -nc --arg outcome "$outcome" --arg branch "$branch" --arg reason "${found[*]}" '{
+  type: "result", subtype: "success", is_error: false, total_cost_usd: 0.25,
+  structured_output: {
+    outcome: $outcome, branch: (if $branch == "" then null else $branch end),
+    reason: $reason, blocking: [], skippedChecks: []
+  }
+}'
