@@ -1,10 +1,13 @@
 # A Node service with Postgres. Copy this folder out of the repository and edit it.
-repo: https://dev.azure.com/acme/Api/_git/Api
+repo: https://github.com/acme/api
 baseBranch: main
 
-azureBoards:
-  organization: https://dev.azure.com/acme
-  project: Api
+# Work items are the repository's issues. For Azure DevOps, see examples/dotnet.
+githubIssues: true
+
+# Takes the open issues with this label, when one of these people changed the title or text last:
+#   people: [anna]
+#   feed: { label: factory }
 
 services:
   db:

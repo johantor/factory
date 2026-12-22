@@ -1,4 +1,5 @@
-# Node 26 and the Postgres client on the factory's base image.
+# Node 26 and psql on the factory's base image. This is version 15 of the client, and `pg_dump` refuses a
+# server that is newer than itself: when you need it, install the client from PostgreSQL's own repository.
 FROM factory-base
 USER root
 

@@ -75,6 +75,7 @@ before(async () => {
   hostPort = (host.address() as AddressInfo).port;
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
   process.env.FACTORY_ADO_TOKEN = 'must-stay-outside';
+  process.env.FACTORY_GITHUB_TOKEN = 'must-stay-outside';
   process.env.ANTHROPIC_API_KEY = 'test-key';
   process.env.FEED_TOKEN = 'feed-token-1';
   mkdirSync(join(repo, '.claude'), { recursive: true });

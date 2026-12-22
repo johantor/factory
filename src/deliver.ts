@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { codeHostOf, type CodeHost } from './code-host.ts';
 import type { Config } from './config.ts';
 import { SourceRepo } from './git.ts';
+import { codeBlock, harmless } from './markdown.ts';
 import { isImage } from './proof.ts';
 import type { RunResult } from './run.ts';
 import { trackerOf } from './tracker.ts';
@@ -46,7 +47,7 @@ export async function deliver(input: DeliverInput, given?: CodeHost): Promise<De
   if (result.outcome !== 'go' && result.outcome !== 'no-go') return undefined;
   if (!pullRequest && !result.commits.length) return undefined;
   const host = given ?? codeHostOf(config);
-  if (!host) return { state: 'local', message: 'The repository has no HTTPS address in Azure Repos, so the commits stay in the run folder' };
+  if (!host) return { state: 'local', message: 'The repository has no HTTPS address in Azure Repos or on GitHub, so the commits stay in the run folder' };
   return push(input, host);
 }
 
@@ -89,9 +90,9 @@ async function comment(host: CodeHost, id: number, { result, runDir }: DeliverIn
   for (const { file, caption } of result.proof ?? []) {
     try {
       const content = readFileSync(join(runDir, 'proof', file));
-      const title = caption.replace(/[\\`*_[\]<>]/g, '\\$&');
+      const title = harmless(caption).replace(/[\\`*_[\]<>]/g, '\\$&');
       if (isImage(file)) proof.push(`**${title}**\n\n![${title}](${await host.attach(id, file, content)})`);
-      else proof.push(`**${title}**\n\n${codeBlock(content.toString('utf8'))}`);
+      else proof.push(`**${title}**\n\n${codeBlock(shorten(content.toString('utf8')))}`);
     } catch (error) {
       problems.push(`${file} is not on the pull request, so look at it here. ${(error as Error).message}`);
     }
@@ -101,18 +102,14 @@ async function comment(host: CodeHost, id: number, { result, runDir }: DeliverIn
   return problems.join('\n') || undefined;
 }
 
-/** A fence that the text cannot close. */
-function codeBlock(text: string): string {
-  const shown = text.length > MAX_INLINE ? `${text.slice(0, MAX_INLINE)}\n… cut, the rest is in the run folder` : text.trimEnd();
-  const longest = Math.max(2, ...(shown.match(/`+/g) ?? []).map((ticks) => ticks.length));
-  const fence = '`'.repeat(longest + 1);
-  return `${fence}\n${shown}\n${fence}`;
+function shorten(text: string): string {
+  return text.length > MAX_INLINE ? `${text.slice(0, MAX_INLINE)}\n… cut, the rest is in the run folder` : text.trimEnd();
 }
 
 function describe(result: RunResult): string {
-  const list = (title: string, lines: string[]) => (lines.length ? [`## ${title}`, lines.map((line) => `- ${line}`).join('\n')] : []);
+  const list = (title: string, lines: string[]) => (lines.length ? [`## ${title}`, lines.map((line) => `- ${harmless(line)}`).join('\n')] : []);
   return [
-    result.reason,
+    harmless(result.reason),
     ...list('Blocking', result.blocking),
     ...list('Checks that did not run', result.skippedChecks),
     ...list('Commits', result.commits),

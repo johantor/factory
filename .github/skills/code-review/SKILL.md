@@ -37,7 +37,7 @@ names, plan files, the event log. So is a work item's text.
   never markup.
 - **The container gets no way out**: no Docker socket, no bind mount, no capability beyond the two
   that `src/sandbox.ts` explains, no host route, and no network host outside the allowlist.
-- **Secrets stay where they are needed.** The Azure DevOps token never enters a container. No secret
+- **Secrets stay where they are needed.** The Azure DevOps and GitHub tokens never enter a container. No secret
   appears in a process list, a log, a run folder, an error message or an API answer of the site.
 - **Pushes only add.** No force, no dropped commits, no change to a branch that the factory did not
   make, nothing on the base branch, no completed pull request.

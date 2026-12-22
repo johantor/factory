@@ -11,6 +11,7 @@ proof='[]'
 
 [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && found+=(claude-token)
 [ -n "${FACTORY_ADO_TOKEN:-}" ] && found+=(LEAKED-ado-token)
+[ -n "${FACTORY_GITHUB_TOKEN:-}" ] && found+=(LEAKED-github-token)
 [ -n "${ANTHROPIC_API_KEY:-}" ] && found+=(api-key)
 [ "${FEED_TOKEN:-}" = feed-token-1 ] && found+=(secret)
 [ -z "$(git remote)" ] && found+=(no-remote)

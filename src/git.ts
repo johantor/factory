@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { basicAuth, isAzureHost } from './azure-devops.ts';
+import { gitAuth } from './code-host.ts';
 import { exec, tryExec } from './exec.ts';
 
 /** What the run starts from: the base branch, or the pull request's branch in a later round. */
@@ -97,14 +97,14 @@ export class SourceRepo {
 
 // Passed in the environment, so the token reaches neither the process list nor the clone's config.
 function remoteEnv(url: string): Record<string, string> {
-  const token = process.env.FACTORY_ADO_TOKEN;
+  const auth = URL.canParse(url) ? gitAuth(new URL(url)) : undefined;
   // Git gives up on a server that sends nothing for five minutes.
   const env = { GIT_TERMINAL_PROMPT: '0', GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '300' };
-  if (!token || !URL.canParse(url) || !isAzureHost(new URL(url))) return env;
+  if (!auth) return env;
   return {
     ...env,
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: `http.${new URL(url).origin}/.extraHeader`,
-    GIT_CONFIG_VALUE_0: `Authorization: ${basicAuth(token)}`,
+    GIT_CONFIG_VALUE_0: `Authorization: ${auth}`,
   };
 }

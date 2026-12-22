@@ -4,8 +4,9 @@ Takes a work item, runs [crew](https://github.com/johantor/crew) on it in a cont
 pull request. The plan for version 1 is
 [issue #1](https://github.com/johantor/factory/issues/1).
 
-**Status: milestone 4.** You add work on a site or from a saved query; the factory runs it and opens a pull request in Azure
-Repos. It has not been tried yet with the real Claude or a real Azure DevOps project.
+**Status: the plan for version 1 is built.** You add work on a site, from a saved query or by a label; the factory runs it
+and opens a pull request in Azure Repos or on GitHub. It has not been tried yet with the real Claude, a real Azure DevOps
+project or a real GitHub repository.
 
 ## Run it
 
@@ -18,7 +19,7 @@ mkdir -p ~/.factory/repos
 cp -R examples/dotnet ~/.factory/repos/site   # or examples/node; then edit factory.yml
 
 export CLAUDE_CODE_OAUTH_TOKEN=…              # from `claude setup-token`
-export FACTORY_ADO_TOKEN=…                    # code: read and write, work items: read and write, build: read
+export FACTORY_ADO_TOKEN=…                    # or FACTORY_GITHUB_TOKEN; see Tokens
 node src/cli.ts start                         # --lan to reach it from your phone
 ```
 
@@ -34,13 +35,41 @@ containers, database and network, so runs of the same repository do not touch ea
 share is your Claude plan and this computer: every run can use up to its `limits.memory`, plus its
 database. Two items that change the same code still end as branches that conflict.
 
+### Tokens
+
+The factory needs a token for the place where the code and the work items live. Both can be set.
+
+- `FACTORY_ADO_TOKEN`, for Azure DevOps: code read and write, work items read and write, build read.
+- `FACTORY_GITHUB_TOKEN`, for github.com: a fine-grained token for the repositories, with contents, issues and pull
+  requests read and write, and actions read. To push a change to a workflow, it needs workflows write too.
+
+Give the factory an account of its own. With your token its pull requests count as yours, and a policy can then
+stop you from approving them. On GitHub such an account has to be a member of the organization that owns the
+repositories, since a fine-grained token covers one owner. For a repository of your own account, use your own token.
+
+### On GitHub
+
+Set `repo` to the `https://github.com/…` address. With `githubIssues: true` the work items are that repository's
+issues, and `people` holds user names. `examples/node` shows it. This differs from Azure DevOps:
+
+- With `azureBoards` and a repository on GitHub, `people` needs both names of a person: the sign-in address and the user name.
+- Only GitHub Actions counts as a build. Other checks do not send a pull request back to crew.
+- A picture of the proof is a commit under `refs/factory/proof/`, on no branch. In a public repository everyone can see it.
+- Crew reads the text of an issue as it was typed, with what the page hides, such as an HTML comment. Look at it
+  under **Edit** before you approve what a stranger wrote.
+- Every comment by a listed person counts, except an approving review. Only comments on a line can be resolved first.
+- Merging closes the issue only when `baseBranch` is the repository's default branch.
+- In a private repository on GitHub's free plan there are no drafts, so the title starts with `Draft:`.
+
 ## Let a query fill the queue
 
 With `people` and `feed` in `factory.yml`, the factory checks a saved Azure Boards query every five
 minutes and queues what it finds, in the query's order. Such a query can match a column, an assignee or a tag.
+With GitHub issues, `feed: { label: factory }` takes the open issues with that label, oldest first.
 
 An item is taken only when someone under `people` was the last to change it. Any change counts, a new
-priority too: it approves the whole text as it is then, whoever wrote it. A later edit does not reach a run
+priority too: it approves the whole text as it is then, whoever wrote it. On GitHub only a change to the title or the
+text counts, so an issue that someone else opened is taken once a listed person has edited it. A later edit does not reach a run
 that is already queued. Do not list the factory's own identity.
 
 Each item is taken once. To run it again, take it out of the query after its run has finished, and put it
@@ -65,9 +94,8 @@ pushed until you press the button. The factory does not see a pipeline file with
 script that a pipeline calls: protect those with the pipeline's own permissions.
 
 The factory pushes only to branches it made, all named `factory/…`, and never forces a push. A pipeline
-that runs for every branch runs for these too. It never completes a pull request. Give it an Azure DevOps identity of its own: with your token its pull requests count as
-yours, and a policy can then stop you from approving them. A repository without an
-`https://` address in Azure Repos keeps its commits in the run folder.
+that runs for every branch runs for these too. It never completes a pull request. A repository without an
+`https://` address in Azure Repos or on GitHub keeps its commits in the run folder.
 
 ### Proof on the pull request
 
@@ -86,7 +114,7 @@ not out of a picture.
 Every five minutes the factory looks at its open pull requests. These send the work back to crew:
 
 - a failed build of the pull request, with the errors and the end of the log of each failed step;
-- a comment that is not resolved, by someone under `people`. The factory waits until the last comment is
+- a comment that is not resolved, last written or edited by someone under `people`. The factory waits until the last comment is
   ten minutes old, so write all of them first.
 
 Crew goes on from the pull request's branch as it is then, your own commits included. New commits go on top,
@@ -142,7 +170,7 @@ you trust, and do not forward the port to the internet.
 The container is the boundary; crew's own guards are not a sandbox.
 
 - The agent runs as an ordinary user, without the Docker socket or any folder of this computer.
-- It gets the Claude login and what `factory.yml` names. The Azure DevOps token stays outside.
+- It gets the Claude login and what `factory.yml` names. The tokens for Azure DevOps and GitHub stay outside.
 - Its network has no route out except a proxy that allows HTTPS to `api.anthropic.com` and the
   hosts in `allowHosts`. A run can read its own Claude token, so keep that list short: any host on
   it is a place the token could be sent. It cannot reach programs on this computer or on your

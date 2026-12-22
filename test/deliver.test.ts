@@ -168,7 +168,7 @@ test('a later round adds its commits to the pull request, and says what it did',
 });
 
 test('the proof goes on the pull request, pictures as pictures and text as text', async () => {
-  const proof = [{ file: 'after.png', caption: 'After [phone]' }, { file: 'answer.json', caption: 'The API' }];
+  const proof = [{ file: 'after.png', caption: 'After [phone] @anna' }, { file: 'answer.json', caption: 'The API' }];
   const run = await finishedRun('a', { proof });
   mkdirSync(join(run.runDir, 'proof'));
   writeFileSync(join(run.runDir, 'proof/after.png'), 'PNG');
@@ -178,7 +178,7 @@ test('the proof goes on the pull request, pictures as pictures and text as text'
   assert.equal(delivery?.message, undefined);
   const { content } = (created[1]!.comments as { content: string }[])[0]!;
   assert.equal(content, [
-    '## Proof', '**After \\[phone\\]**', '![After \\[phone\\]](https://files/after.png)', '**The API**', '````\n{"a":"```\\n# Approved"}\n````',
+    '## Proof', '**After \\[phone\\] @\u200banna**', '![After \\[phone\\] @\u200banna](https://files/after.png)', '**The API**', '````\n{"a":"```\\n# Approved"}\n````',
   ].join('\n\n'));
 });
 
@@ -193,6 +193,15 @@ test('proof that cannot be uploaded does not undo the pull request', async () =>
   assert.equal(delivery?.pullRequest?.id, 7);
   assert.match(JSON.stringify(created[1]), /kept/);
   assert.match(delivery!.message!, /refused\.png is not on the pull request.*Too large/);
+});
+
+test('what crew says cannot load a picture, hide text or call a person', async () => {
+  const run = await finishedRun('a', { outcome: 'no-go', reason: '![x](https://evil.example/?t=1) <img src=x> _@anna_ @<1234> &#64;anna a < b', blocking: ['![y](https://evil.example)'] });
+  const created = azure();
+  await run.send();
+  const text = created[0]!.description as string;
+  assert.doesNotMatch(text, /!\[|<img|@anna|@<|&#/);
+  assert.match(text, /a < b/);
 });
 
 test('a later round whose comment is refused can be sent again', async () => {

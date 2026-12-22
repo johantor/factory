@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { parseGitHubRepo } from './github.ts';
 
 export interface FileCopy {
   /** Absolute path on this computer. */
@@ -25,9 +26,11 @@ export interface Config {
   baseBranch: string;
   claudeLogin: keyof typeof CLAUDE_LOGINS;
   azureBoards?: { organization: string; project: string };
-  /** Sign-in addresses, in lower case, of those whose work items and comments may start a run. */
+  /** True when the work items are the repository's own GitHub issues. */
+  githubIssues: boolean;
+  /** Sign-in names, in lower case, of those whose work items and comments may start a run. */
   people: string[];
-  /** The saved query, by its ID, that fills the queue. */
+  /** What fills the queue: the ID of a saved query in Azure Boards, or a label on GitHub issues. */
   feed?: { query: string };
   /** Absolute path of the Dockerfile; its folder is the build context. */
   dockerfile: string;
@@ -55,7 +58,7 @@ export const CLAUDE_LOGINS = {
   'api-key': 'ANTHROPIC_API_KEY',
 } as const;
 
-const CREDENTIALS = [...Object.values(CLAUDE_LOGINS), 'ANTHROPIC_AUTH_TOKEN', 'FACTORY_ADO_TOKEN'];
+const CREDENTIALS = [...Object.values(CLAUDE_LOGINS), 'ANTHROPIC_AUTH_TOKEN', 'FACTORY_ADO_TOKEN', 'FACTORY_GITHUB_TOKEN'];
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 export function loadConfig(repoDir: string): Config {
@@ -67,17 +70,21 @@ export function loadConfig(repoDir: string): Config {
 export function parseConfig(text: string, dir: string): Config {
   const root = fields(parse(text), 'factory.yml', [
     'repo', 'baseBranch', 'azureBoards', 'dockerfile', 'services', 'env', 'secrets', 'files', 'pages', 'allowHosts', 'limits',
-    'claudeLogin', 'people', 'feed',
+    'claudeLogin', 'people', 'feed', 'githubIssues',
   ]);
   const boards = root.azureBoards === undefined
     ? undefined
     : fields(root.azureBoards, 'azureBoards', ['organization', 'project']);
+  const githubIssues = root.githubIssues ?? false;
+  if (typeof githubIssues !== 'boolean') throw new Error('githubIssues: expected true or false');
+  if (githubIssues && boards) throw new Error('githubIssues: leave out azureBoards, since work items come from one place');
+  if (githubIssues && !parseGitHubRepo(string(root.repo, 'repo'))) throw new Error('githubIssues: needs a repo at https://github.com/');
   const people = list(root.people, 'people').map((person) => person.toLowerCase());
-  const feed = root.feed === undefined ? undefined : fields(root.feed, 'feed', ['query']);
-  if (feed && !boards) throw new Error('feed: needs azureBoards');
+  const feed = root.feed === undefined ? undefined : fields(root.feed, 'feed', [githubIssues ? 'label' : 'query']);
+  if (feed && !boards && !githubIssues) throw new Error('feed: needs azureBoards or githubIssues');
   if (feed && !people.length) throw new Error('feed: list under people whose changes to a work item may start a run');
-  const query = feed && string(feed.query, 'feed.query');
-  if (query && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(query)) {
+  const query = feed && (githubIssues ? string(feed.label, 'feed.label') : string(feed.query, 'feed.query'));
+  if (query && !githubIssues && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(query)) {
     throw new Error('feed.query: expected the ID of a saved query, from its address in Azure Boards');
   }
   const limits = fields(root.limits ?? {}, 'limits', ['minutes', 'memory', 'usd', 'rounds']);
@@ -85,7 +92,7 @@ export function parseConfig(text: string, dir: string): Config {
   const env = strings(root.env, 'env');
   const secrets = list(root.secrets, 'secrets');
   const credential = CREDENTIALS.find((name) => name in env || secrets.includes(name));
-  if (credential) throw new Error(`${credential} does not belong in env or secrets: claudeLogin picks the Claude login, and the Azure DevOps token stays outside the run`);
+  if (credential) throw new Error(`${credential} does not belong in env or secrets: claudeLogin picks the Claude login, and the tokens for Azure DevOps and GitHub stay outside the run`);
   const invalid = secrets.find((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
   if (invalid) throw new Error('secrets: list the names of environment variables, not their values');
   const claudeLogin = root.claudeLogin ?? 'subscription';
@@ -99,6 +106,7 @@ export function parseConfig(text: string, dir: string): Config {
       organization: httpsUrl(boards.organization, 'azureBoards.organization'),
       project: string(boards.project, 'azureBoards.project'),
     },
+    githubIssues,
     people,
     feed: query ? { query } : undefined,
     dockerfile: resolve(dir, string(root.dockerfile ?? 'Dockerfile', 'dockerfile')),

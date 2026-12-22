@@ -139,7 +139,7 @@ function checkLogin({ claudeLogin }: Config): void {
 
 async function readWorkItem(config: Config, id: string): Promise<string> {
   const tracker = trackerOf(config);
-  if (!tracker) throw new Error('factory.yml has no azureBoards, so there are no work items to read');
+  if (!tracker) throw new Error('factory.yml has neither azureBoards nor githubIssues, so there are no work items to read');
   return (await tracker.read(id)).brief;
 }
 
