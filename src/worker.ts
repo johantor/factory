@@ -76,11 +76,12 @@ export class Worker {
       this.queue.interrupted(item.id);
       return;
     }
+    if (result.outcome === 'failed') {
+      this.queue.finish(item.id, result, { pause: !run.stoppedByUser });
+      return;
+    }
     // On disk before anything is sent, so a crash from here on never repeats the run.
-    this.queue.finish(item.id, result, {
-      delivery: { state: 'sending' },
-      pause: result.outcome === 'failed' && !run.stoppedByUser,
-    });
+    this.queue.finish(item.id, result, { delivery: { state: 'sending' }, pause: false });
     await this.send(item, false);
   }
 

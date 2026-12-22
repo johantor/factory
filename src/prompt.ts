@@ -32,5 +32,5 @@ ${list}
 
 /** Puts text that this program did not write in a tag that the text cannot close. */
 function inTag(tag: string, text: string): string {
-  return `<${tag}>\n${text.replaceAll('</', '<\\/').trim()}\n</${tag}>`;
+  return `<${tag}>\n${text.replace(/<\/(?=\s*(work-item|question|answer))/gi, '<\\/').trim()}\n</${tag}>`;
 }

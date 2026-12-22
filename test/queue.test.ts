@@ -150,7 +150,11 @@ test('an answer puts a blocked item first in line, with every answer so far', as
   queue.add(task('B'));
   queue.answer(id, 'Blue');
   const secondRun = ask('Size?');
+  queue.setDelivery(id, { state: 'sending' });
+  assert.throws(() => queue.answer(id, 'Large'), /Wait until the question/);
+  queue.setDelivery(id, { state: 'failed', message: 'x' });
   queue.answer(id, 'Large');
+  assert.equal(queue.get(id).delivery, undefined);
   assert.deepEqual(titles(new Queue(file)), ['A queued', 'B queued']);
   assert.deepEqual(new Queue(file).get(id).continues, {
     runId: secondRun, branch: 'feat/a',
@@ -176,6 +180,15 @@ test('a held result is approved by a person, one try at a time', async () => {
   assert.equal(queue.get(id).delivery?.state, 'opened');
   await assert.rejects(worker.deliver(id), /nothing to send/);
   assert.deepEqual(calls, [false, true]);
+});
+
+test('a failed run has nothing to send', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  new Worker(queue, async () => result('failed'), () => { throw new Error('must not be called'); }).wake();
+  await settle();
+  assert.equal(queue.get(id).status, 'finished');
+  assert.equal(queue.get(id).delivery, undefined);
 });
 
 test('a second try after a failure is not an approval', async () => {

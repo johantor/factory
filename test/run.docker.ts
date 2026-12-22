@@ -92,12 +92,27 @@ test('runs', concurrency, async (t) => {
     t.test('a question: the answered run goes on from the same branch and plan', async () => {
       const first = await runOnce('question', config());
       assert.equal(first.result.outcome, 'blocked');
-      const { result } = await runOnce('answered', config(), {
-        continues: { fromRunDir: first.runDir, branch: first.result.branch, answers: [{ question: 'Which colour?', answer: 'blue' }] },
-      });
+      const continues = { fromRunDir: first.runDir, branch: first.result.branch, answers: [{ question: 'Which colour?', answer: 'blue' }] };
+      const [{ result }, again] = await Promise.all([
+        runOnce('answered', config(), { continues }),
+        runOnce('blocked-again', config(), { continues }),
+      ]);
+      // It names no branch, and the next run still needs the commits.
+      assert.equal(again.result.outcome, 'blocked', again.result.reason);
+      assert.equal(again.result.branch, 'feat/date');
+      assert.equal(again.result.commits.length, 1);
       assert.equal(result.outcome, 'go', result.reason);
       assert.match(result.reason, /continued$/);
       assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue', 'feat: show the date']);
+    }),
+    t.test('a question before the first commit names no branch', async () => {
+      const { result } = await runOnce('early-question', config());
+      assert.equal(result.outcome, 'blocked', result.reason);
+      assert.equal(result.branch, undefined);
+    }),
+    t.test('a file that would land in a folder stops the run', async () => {
+      const { result } = await runOnce('folder', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '.claude/' }] });
+      assert.match(result.reason, /is a folder in the repository/);
     }),
     t.test('a listed file that git sees stops the run', async () => {
       const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });

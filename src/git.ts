@@ -3,7 +3,6 @@ import { basicAuth, isAzureHost } from './azure-devops.ts';
 import { exec } from './exec.ts';
 
 const RESULT = 'refs/factory/result';
-const PUSH_LIMIT_MS = 10 * 60_000;
 
 /**
  * The factory's own copy of the repository: bare, and never written by the agent. The agent's
@@ -55,7 +54,7 @@ export class SourceRepo {
   async push(url: string, branch: string, suffix: string): Promise<string> {
     await this.git('check-ref-format', '--branch', branch);
     const result = await this.git('rev-parse', RESULT);
-    const remote = { env: remoteEnv(url), signal: AbortSignal.timeout(PUSH_LIMIT_MS) };
+    const remote = { env: remoteEnv(url) };
     for (const name of [branch, `${branch}-${suffix}`]) {
       const ref = `refs/heads/${name}`;
       const listed = await exec('git', ['-C', this.dir, 'ls-remote', '--', url, ref], remote);
@@ -76,7 +75,8 @@ export class SourceRepo {
 // Passed in the environment, so the token reaches neither the process list nor the clone's config.
 function remoteEnv(url: string): Record<string, string> {
   const token = process.env.FACTORY_ADO_TOKEN;
-  const env = { GIT_TERMINAL_PROMPT: '0' };
+  // Git gives up on a server that sends nothing for a minute.
+  const env = { GIT_TERMINAL_PROMPT: '0', GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '60' };
   if (!token || !URL.canParse(url) || !isAzureHost(new URL(url))) return env;
   return {
     ...env,

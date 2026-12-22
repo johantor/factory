@@ -119,9 +119,11 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
 
   if (branch) {
     log(`Collecting the commits on ${branch}`);
-    result.branch = branch;
     const file = join(runDir, 'result.bundle');
-    if (await exportCommits(sandbox, base, branch, file)) Object.assign(result, await source.importBundle(file, base));
+    // Named only with its commits: a run that continues this one looks for both.
+    if (await exportCommits(sandbox, base, branch, file)) {
+      Object.assign(result, { branch, ...(await source.importBundle(file, base)) });
+    }
   }
   // Crew's word is not enough: a `go` has to come with commits.
   if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
@@ -137,13 +139,18 @@ async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promi
   if ((await sandbox.agent(['test', '-f', '.claude/crew.md'])).code !== 0) {
     throw new Error(`${config.baseBranch} has no .claude/crew.md; run /crew:init in the repository and commit it`);
   }
+  for (const { to } of config.files) {
+    // Docker would put the file inside the folder, and git would then ignore all of the folder.
+    const folder = (await sandbox.agent(['test', '-d', to])).code === 0;
+    if (folder) throw new Error(`files: "${to}" is a folder in the repository; give the full path of the file`);
+  }
   await sandbox.copyToAgent(config.files);
   await keepOutOfGit(sandbox, config.files.map(({ to }) => posix.relative('/work', posix.resolve('/work', to))));
 }
 
 /** Such files can hold keys, so crew must not be able to commit them by accident. */
 async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
-  const inside = paths.filter((path) => !path.startsWith('..'));
+  const inside = paths.filter((path) => !path.startsWith('../'));
   if (!inside.length) return;
   const lines = inside.map((path) => `/${path.replace(/[\\*?[\]]/g, '\\$&')}\n`).join('');
   await sandbox.agent(['tee', '-a', '.git/info/exclude'], { input: lines });
@@ -158,7 +165,8 @@ async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation): 
   if (branch && existsSync(bundle)) {
     await sandbox.copyToAgent([{ from: bundle, to: '/tmp/result.bundle' }]);
     await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/result.bundle', `refs/factory/result:refs/heads/${branch}`]);
-    await sandbox.mustAgent(['git', 'checkout', '--quiet', branch, '--']);
+    // Forced, since the site that the page check started can have changed files.
+    await sandbox.mustAgent(['git', 'checkout', '--quiet', '--force', branch, '--']);
   }
   const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
   const dir = await planDirectory(sandbox);
