@@ -1,0 +1,36 @@
+# A Node service with Postgres. Copy this folder out of the repository and edit it.
+repo: https://dev.azure.com/acme/Api/_git/Api
+baseBranch: main
+
+azureBoards:
+  organization: https://dev.azure.com/acme
+  project: Api
+
+services:
+  db:
+    image: postgres:18-alpine
+    env:
+      # Only this run's private network can reach the database, and it is deleted after the run.
+      POSTGRES_PASSWORD: factory-only
+      POSTGRES_DB: api
+    # Over TCP: while the image sets itself up, it answers on its socket only.
+    ready: pg_isready --host 127.0.0.1 --username postgres
+    # Your own schema or test data, from a file beside this one:
+    #   files: [{ from: seed.sql, to: /seed.sql }]
+    #   prepare: psql --username postgres --set ON_ERROR_STOP=1 --file /seed.sql api
+
+env:
+  DATABASE_URL: postgres://postgres:factory-only@db:5432/api
+
+# Loaded before crew starts; the run stops if one of them fails. `runCommand` in the repository's
+# .claude/crew.md starts the service in a fresh clone, so it has to install the packages too, such as
+# `npm ci && npm start`.
+pages:
+  - /
+
+allowHosts:
+  - registry.npmjs.org
+
+limits:
+  minutes: 60
+  memory: 4g

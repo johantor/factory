@@ -23,7 +23,7 @@ curl -s --max-time 5 --noproxy '*' https://1.1.1.1 >/dev/null || found+=(no-dire
 
 # The first address of the network is this computer, unless the network is isolated.
 gateway="$(hostname -i | cut -d. -f1-3).1"
-curl -s --max-time 3 --noproxy '*' "http://$gateway:$HOST_PORT" >/dev/null && found+=(LEAKED-host)
+curl -s --max-time 3 --noproxy '*' "http://$gateway:${HOST_PORT:-0}" >/dev/null && found+=(LEAKED-host)
 
 commit() {
   git checkout -q -b "$branch"

@@ -41,7 +41,9 @@ for (const [name, yaml, message] of refused) {
   test(`refuses ${name}`, () => assert.throws(() => parseConfig(yaml, '/'), message));
 }
 
-test('the .NET example is valid', () => {
+test('the examples are valid', () => {
+  assert.deepEqual(loadConfig(new URL('../examples/node', import.meta.url).pathname).allowHosts, ['registry.npmjs.org']);
+
   const config = loadConfig(new URL('../examples/dotnet', import.meta.url).pathname);
   assert.equal(config.services[0]?.name, 'db');
 });
