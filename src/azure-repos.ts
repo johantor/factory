@@ -15,6 +15,13 @@ interface Thread {
   comments: { id: number; content?: string; commentType: string; isDeleted?: boolean; publishedDate: string; author: { uniqueName?: string } }[];
 }
 
+interface Build {
+  id: number;
+  /** Not there while it runs. */
+  result?: string;
+  definition: { id: number; name: string };
+}
+
 interface TimelineRecord {
   type: string;
   name: string;
@@ -60,23 +67,28 @@ export function azureRepos({ projectUrl, name }: AzureRepo, token: string): Code
     });
   }
 
-  /** The newest build of each pipeline for the pull request, when it failed. */
+  /**
+   * The newest build of each pipeline for the pull request, when it failed. While a newer one runs, an
+   * older failure says nothing about the code as it is now.
+   */
   async function failedBuilds(id: number, seen: string[]): Promise<Feedback[]> {
     const search = new URLSearchParams({
-      branchName: `refs/pull/${id}/merge`, statusFilter: 'completed', maxBuildsPerDefinition: '1', 'api-version': '7.1',
+      branchName: `refs/pull/${id}/merge`, queryOrder: 'queueTimeDescending', $top: '100', 'api-version': '7.1',
     });
     const builds = `${projectUrl}/_apis/build/builds`;
-    const { value } = await callAzure<{ value: { id: number; result: string; definition: { name: string } }[] }>(`${builds}?${search}`, token);
-    const failed = value.filter((build) => build.result === 'failed' && !seen.includes(`build ${build.id}`));
+    const { value } = await callAzure<{ value: Build[] }>(`${builds}?${search}`, token);
+    const newest = value.filter((build, index) => value.findIndex(({ definition }) => definition.id === build.definition.id) === index);
+    const failed = newest.filter((build) => build.result === 'failed' && !seen.includes(`build ${build.id}`));
     return Promise.all(failed.map(async (build) => {
-      const timeline = await callAzure<{ records: TimelineRecord[] }>(`${builds}/${build.id}/timeline?api-version=7.1`, token);
-      const tasks = timeline.records.filter((record) => record.type === 'Task' && record.result === 'failed');
+      const timeline = await callAzure<{ records: TimelineRecord[] } | undefined>(`${builds}/${build.id}/timeline?api-version=7.1`, token);
+      // A pipeline whose YAML is wrong fails without a single step.
+      const tasks = (timeline?.records ?? []).filter((record) => record.type === 'Task' && record.result === 'failed');
       const parts = await Promise.all(tasks.map(async (task) => {
         const errors = (task.issues ?? []).filter((issue) => issue.type === 'error').map((issue) => issue.message);
         const log = task.log && await callAzure<{ value: string[] }>(`${builds}/${build.id}/logs/${task.log.id}?api-version=7.1`, token);
         return [`Step "${task.name}" failed`, ...errors, '', ...(log?.value ?? []).slice(-LOG_LINES)].join('\n');
       }));
-      return { key: `build ${build.id}`, text: [`Build of the pipeline "${build.definition.name}"`, ...parts].join('\n\n') };
+      return { key: `build ${build.id}`, text: [`Build of the pipeline "${build.definition.name}" failed`, ...parts].join('\n\n') };
     }));
   }
 

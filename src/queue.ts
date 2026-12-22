@@ -37,7 +37,7 @@ export interface PullRequest extends OpenedPullRequest {
   note?: string;
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed' | 'pullRequest'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed'>;
 
 interface State {
   paused: boolean;
@@ -150,13 +150,17 @@ export class Queue {
     this.save();
   }
 
-  /** Queues a finished item's brief again and keeps the finished one as history. */
+  /** Queues a finished item's brief again. The finished one stays as history, unless it has a pull request to go on with. */
   retry(id: string): Item {
-    const { repo, workItem, brief, continues, pullRequest, status, delivery } = this.get(id);
+    const item = this.get(id);
+    const { repo, workItem, brief, continues, pullRequest, status, delivery } = item;
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    // An unfinished round is tried again on its pull request. A delivered item starts afresh.
-    if (pullRequest && delivery?.state === 'opened') return this.add({ repo, workItem, brief });
-    return this.add(structuredClone({ repo, workItem, brief, continues, pullRequest }));
+    if (!pullRequest) return this.add({ repo, workItem, brief, continues });
+    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief });
+    // An unfinished round stays on its own item: two items must not work on one pull request.
+    if (delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
+    this.goOn(item, continues);
+    return item;
   }
 
   /** Queues a blocked item again, first in line, to go on from where it stopped. */
@@ -179,6 +183,7 @@ export class Queue {
     const { runId, result, pullRequest } = item;
     if (!pullRequest || !runId) throw new QueueError('This item has no pull request');
     pullRequest.rounds += 1;
+    pullRequest.note = undefined;
     pullRequest.seen.push(...feedback.map(({ key }) => key));
     this.goOn(item, { runId, branch: result?.branch, answers: [], feedback: feedback.map(({ text }) => text) });
   }

@@ -56,7 +56,8 @@ A query that finds more than 200 items is an error, and nothing is taken.
 | `blocked` | shows the question on the site and adds it to the work item's discussion |
 
 Your answer on the site puts the item first in the queue. The run goes on from its branch and plan;
-work that crew had not committed is lost.
+work that crew had not committed is lost. When you push to the pull request before you answer, crew's commits
+that were not on it yet are left out, and crew is told to check its plan.
 
 A push can start a pipeline, and a pipeline can read secrets. So when crew changed a pipeline file
 (`azure-pipelines*.yml`, `.azure-pipelines/`, `.azuredevops/`, `.github/workflows/`), nothing is
@@ -78,7 +79,8 @@ Every five minutes the factory looks at its open pull requests. These send the w
 
 Crew goes on from the pull request's branch as it is then, your own commits included. New commits go on top,
 and the factory adds a comment that says what happened. Resolve the comments yourself; each is
-handed over once. A draft stays a draft until you publish it.
+handed over once. A round never changes whether the pull request is a draft, so read the factory's comment:
+a round can end as `no-go` on a pull request that you published.
 
 After three rounds (`limits.rounds`) the site says that a person is needed. 0 turns this off.
 

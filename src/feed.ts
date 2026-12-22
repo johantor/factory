@@ -57,7 +57,7 @@ export class Feed {
     for (const repo of this.options.repos()) {
       if (this.options.stop.aborted) return;
       const checkedAt = new Date().toISOString();
-      const open = this.options.queue.items.filter((item) => item.repo === repo && isWatched(item));
+      const open = this.options.queue.items.filter((item) => item.repo === repo && hasOpenPullRequest(item));
       const problems: string[] = [];
       const report = (error: Error) => void problems.push(error.message);
       try {
@@ -75,18 +75,22 @@ export class Feed {
   }
 
   /** Sends the pull request back to crew when a build failed or a reviewer commented. */
-  private async readFeedback({ id, pullRequest }: Item, config: Config): Promise<void> {
+  private async readFeedback(item: Item, config: Config): Promise<void> {
     const { queue, stop } = this.options;
     if (stop.aborted) return;
     const host = codeHostOf(config);
+    const { id, pullRequest } = item;
     if (!host || !pullRequest) return;
     const state = await host.state(pullRequest.id);
-    const feedback = state === 'open' ? await host.feedback(pullRequest.id, pullRequest.seen) : [];
+    // A round that is not on the pull request yet has to go there, or be answered, first.
+    const isDelivered = item.delivery?.state === 'opened';
+    const feedback = state === 'open' && isDelivered ? await host.feedback(pullRequest.id, pullRequest.seen) : [];
     // While the answer was on its way, the factory can have been stopped, or a person can have removed it.
-    if (stop.aborted || !queue.items.some((item) => item.id === id && isWatched(item))) return;
+    if (stop.aborted || !queue.items.some((candidate) => candidate.id === id && hasOpenPullRequest(candidate))) return;
     if (state !== 'open') return queue.updatePullRequest(id, { state, note: undefined });
 
     const counts = feedback.filter(({ by }) => by === undefined || config.people.includes(by.toLowerCase()));
+    if (!counts.length && pullRequest.note) queue.updatePullRequest(id, { note: undefined });
     if (!counts.length || counts.some(({ at }) => at && Date.now() - Date.parse(at) < QUIET_MS)) return;
     const { rounds } = config.limits;
     if (pullRequest.rounds < rounds) return queue.startRound(id, counts);
@@ -121,6 +125,6 @@ export class Feed {
   }
 }
 
-function isWatched(item: Item): boolean {
-  return item.status === 'finished' && item.pullRequest?.state === 'open' && item.delivery?.state === 'opened';
+function hasOpenPullRequest(item: Item): boolean {
+  return item.status === 'finished' && item.pullRequest?.state === 'open';
 }

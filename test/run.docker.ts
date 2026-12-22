@@ -131,6 +131,21 @@ test('runs', concurrency, async (t) => {
       assert.deepEqual(result.commits.map((line) => line.slice(line.indexOf(' ') + 1)), ['feat: blue'], 'only the new commits');
       assert.equal(idle.result.outcome, 'go', idle.result.reason);
       assert.deepEqual(idle.result.commits, []);
+
+      // A round that stops with a question holds a commit that the pull request does not have.
+      const asked = await round('round-question', 'Which colour?');
+      assert.equal(asked.result.outcome, 'blocked', asked.result.reason);
+      assert.equal(asked.result.commits.length, 1);
+      const answer = async (name: string) => (await runOnce(name, settings, {
+        continues: { fromRunDir: asked.runDir, branch: 'feat/date', answers: [{ question: 'Which?', answer: 'Blue' }], feedback: ['Which colour?'] },
+        pullRequestBranch: 'factory/feat/date',
+      })).result;
+      assert.match((await answer('round-question-a')).reason, /asked$/, 'its commit is still there');
+      writeFileSync(join(clone, 'by-hand-2'), '');
+      hand('add', '-A');
+      hand('commit', '-qm', 'fix: by hand again');
+      hand('push', '-q');
+      assert.match((await answer('round-question-b')).reason, /told theirs$/, 'the pull request wins, and crew knows');
     }),
     t.test('a question before the first commit names no branch', async () => {
       const { result } = await runOnce('early-question', config());
@@ -142,8 +157,9 @@ test('runs', concurrency, async (t) => {
       assert.match(result.reason, /"\.claude" is a folder in the repository/);
     }),
     t.test('a file for a folder outside the repository is copied', async () => {
-      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/home/agent/' }] });
+      const { result } = await runOnce('outside', { ...config(), files: [{ from: join(dir, 'data.txt'), to: '/opt/' }] });
       assert.equal(result.outcome, 'go', result.reason);
+      assert.doesNotMatch(result.reason, /LEAKED/);
     }),
     t.test('a listed file that git sees stops the run', async () => {
       const { result } = await runOnce('tracked', { ...config(), files: [{ from: join(dir, 'data.txt'), to: 'server.mjs' }] });

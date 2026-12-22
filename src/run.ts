@@ -110,10 +110,12 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   }
 
   // After the page check: the branch can hold work that is half done.
-  if (input.continues) await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
+  let lostCommits = false;
+  if (input.continues) lostCommits = await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
+  if (lostCommits) log('The pull request has other commits now, so those of the earlier run are left out');
 
   log('Running crew');
-  const session = await runCrew(input, sandbox);
+  const session = await runCrew(input, sandbox, lostCommits);
   result.usd = session.usd;
   if (!session.crew) throw new Error(session.error);
   const { outcome, reason, blocking, skippedChecks } = session.crew;
@@ -165,10 +167,11 @@ async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
   if (seen) throw new Error(`Crew could commit a file that factory.yml lists under files. Take it out of git and ignore it:\n${seen}`);
 }
 
-/** Brings back the branch and the plan of the run that this one continues. */
-async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, hasPullRequest: boolean): Promise<void> {
+/** Brings back the branch and the plan of the run that this one continues. True when some of its commits are not on the branch. */
+async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, hasPullRequest: boolean): Promise<boolean> {
   const bundle = join(fromRunDir, 'result.bundle');
   const heads: string[] = [];
+  let lost = false;
   if (hasPullRequest) {
     await sandbox.mustAgent(['git', 'fetch', '--quiet', '/tmp/source.bundle', 'refs/factory/start']);
     heads.push(await sandbox.mustAgent(['git', 'rev-parse', 'FETCH_HEAD']));
@@ -178,24 +181,29 @@ async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, h
     // Its first commit can be missing when a person rewrote the pull request's branch.
     const fetched = await sandbox.agent(['git', 'fetch', '--quiet', '/tmp/result.bundle', 'refs/factory/result']);
     if (fetched.code === 0) heads.push(await sandbox.mustAgent(['git', 'rev-parse', 'FETCH_HEAD']));
-    else if (!hasPullRequest) throw new Error(`The earlier commits could not be read\n${fetched.stderr}`);
+    else if (hasPullRequest) lost = true;
+    else throw new Error(`The earlier commits could not be read\n${fetched.stderr}`);
   }
   // The earlier run can be ahead of the pull request, when it stopped with a question, or behind it,
   // when a person pushed. A push has to build on the pull request, so that one wins.
   const [first, second] = heads;
-  const ahead = first && second && (await sandbox.agent(['git', 'merge-base', '--is-ancestor', first, second])).code === 0;
-  const head = ahead ? second : first;
+  const holds = async (newer: string, older: string) => (await sandbox.agent(['git', 'merge-base', '--is-ancestor', older, newer])).code === 0;
+  let head = first;
+  if (first && second) {
+    if (await holds(second, first)) head = second;
+    else lost = !(await holds(first, second));
+  }
   if (branch && head) {
-    await sandbox.mustAgent(['git', 'branch', '--quiet', '--force', branch, head]);
     // Forced, since the site that the page check started can have changed files.
-    await sandbox.mustAgent(['git', 'checkout', '--quiet', '--force', branch, '--']);
+    await sandbox.mustAgent(['git', 'checkout', '--quiet', '--force', '-B', branch, head, '--']);
   }
   const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
   const dir = await planDirectory(sandbox);
   await sandbox.copyToAgent(plans.map((name) => ({ from: join(fromRunDir, name), to: posix.join(dir, name) })));
+  return lost;
 }
 
-async function runCrew(input: RunInput, sandbox: Sandbox) {
+async function runCrew(input: RunInput, sandbox: Sandbox, lostCommits: boolean) {
   const { id, config, runDir } = input;
   const events = join(runDir, 'events.jsonl');
   // Without the signal: after a stop or at the time limit, the plan is what is left to look at.
@@ -207,7 +215,7 @@ async function runCrew(input: RunInput, sandbox: Sandbox) {
   let stderr = '';
   try {
     const claude = await sandbox.agent(claudeCommand(config), {
-      input: buildPrompt(input.brief, config.baseBranch, input.continues),
+      input: buildPrompt(input.brief, config.baseBranch, input.continues && { ...input.continues, lostCommits }),
       // Never both: Claude Code would pick the API key, which is billed per token.
       passEnv: [CLAUDE_LOGINS[config.claudeLogin]],
       stdoutFile: events,

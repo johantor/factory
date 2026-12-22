@@ -9,7 +9,6 @@ export interface Delivery {
   state: 'sending' | 'opened' | 'held' | 'failed' | 'local';
   message?: string;
   url?: string;
-  draft?: boolean;
   pullRequest?: OpenedPullRequest;
 }
 
@@ -73,7 +72,7 @@ async function push(input: DeliverInput, host: CodeHost): Promise<Delivery> {
   const { id, url } = await host.open({
     branch, baseBranch: config.baseBranch, title, description: describe(result), draft, workItem,
   });
-  return { state: 'opened', url, draft, pullRequest: { id, branch } };
+  return { state: 'opened', url, pullRequest: { id, branch } };
 }
 
 function describe(result: RunResult): string {

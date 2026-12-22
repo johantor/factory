@@ -178,13 +178,40 @@ test('a round goes on from the last run, first in line, and a failed one keeps i
 
   queue.take();
   queue.finish(id, result('failed'), { pause: false });
-  const again = queue.retry(id);
-  assert.deepEqual(again.pullRequest, pullRequest);
-  assert.deepEqual(again.continues, continues);
-  assert.notEqual(again.pullRequest, queue.get(id).pullRequest);
+  assert.equal(queue.retry(id).id, id, 'two items must not work on one pull request');
+  assert.deepEqual(titles(queue), ['A queued', 'B queued']);
+  assert.deepEqual(new Queue(file).get(id).pullRequest, pullRequest);
+  assert.deepEqual(queue.get(id).continues, continues);
 
-  queue.setDelivery(id, { state: 'opened', url: 'https://x' });
-  assert.equal(queue.retry(id).pullRequest, undefined, 'a delivered item starts afresh');
+  for (const change of [
+    () => queue.setDelivery(id, { state: 'opened', url: 'https://x' }),
+    () => { queue.setDelivery(id, undefined); queue.updatePullRequest(id, { state: 'closed' }); },
+  ]) {
+    queue.take();
+    queue.finish(id, result('failed'), { pause: false });
+    change();
+    const fresh = queue.retry(id);
+    assert.notEqual(fresh.id, id);
+    assert.equal(fresh.pullRequest, undefined);
+    queue.remove(fresh.id);
+    if (queue.get(id).pullRequest!.state === 'open') queue.startRound(id, []);
+  }
+});
+
+test('a round does not run when its pull request was merged first, and the queue goes on', async () => {
+  const queue = new Queue(newFile());
+  const { id } = queue.add(task('A'));
+  queue.take();
+  queue.finish(id, result('go'), { pause: false });
+  queue.setDelivery(id, { state: 'opened', url: 'https://x', pullRequest: { id: 7, branch: 'factory/a' } });
+  queue.startRound(id, []);
+  const runs = manualRuns();
+  new Worker(queue, runs.runItem, undefined, async () => 'merged').wake();
+  await settle();
+  assert.deepEqual(runs.started, []);
+  assert.equal(queue.get(id).pullRequest!.state, 'merged');
+  assert.match(queue.get(id).result!.reason, /was merged first/);
+  assert.equal(queue.paused, false);
 });
 
 test('a held result is approved by a person, one try at a time', async () => {

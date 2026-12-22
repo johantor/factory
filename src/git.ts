@@ -5,6 +5,7 @@ import { exec, tryExec } from './exec.ts';
 /** What the run starts from: the base branch, or the pull request's branch in a later round. */
 const START = 'refs/factory/start';
 const RESULT = 'refs/factory/result';
+const REMOTE = 'refs/factory/remote';
 
 /**
  * The factory's own copy of the repository: bare, and never written by the agent. The agent's
@@ -81,7 +82,10 @@ export class SourceRepo {
     const result = await tryExec('git', push, { env: remoteEnv(url) });
     if (result.code === 0) return;
     if (/\(fetch first\)|\(non-fast-forward\)/.test(result.stderr)) {
-      throw new Error(`${branch} has commits that this run did not start from, so its own commits stay in the run folder`);
+      // An earlier try can have pushed them, with a person's commit on top since.
+      await exec('git', ['-C', this.dir, 'fetch', '--quiet', '--no-tags', '--', url, `+refs/heads/${branch}:${REMOTE}`], { env: remoteEnv(url) });
+      if ((await tryExec('git', ['-C', this.dir, 'merge-base', '--is-ancestor', RESULT, REMOTE])).code === 0) return;
+      throw new Error(`${branch} got other commits during this run, or the run rewrote commits on it. Its own commits stay in the run folder`);
     }
     throw new Error(`The push to ${branch} failed\n${result.stderr.trim()}`);
   }

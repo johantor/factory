@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - `FACTORY_ADO_TOKEN` needs read access to builds.
+- A result that was not sent yet before this update cannot be sent after it. Run the item again.
 
 ### Fixed
 

@@ -8,6 +8,7 @@ export async function callAzure<T>(url: string, token: string, body?: object): P
     redirect: 'manual',
     signal: AbortSignal.timeout(30_000),
   });
+  if (response.status === 204) return undefined as T;
   if (response.ok && response.status !== 203) return (await response.json()) as T;
   const answer = await response.json().catch(() => ({}));
   const detail = (answer as { message?: string }).message ?? 'check FACTORY_ADO_TOKEN and what it may do';

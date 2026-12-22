@@ -230,17 +230,44 @@ function setUpPullRequest(status = 'active') {
 const HOUR_AGO = new Date(Date.now() - 3_600_000).toISOString();
 const comment = (id: number, content: string, uniqueName = 'anna@acme.example', publishedDate = HOUR_AGO) =>
   ({ id, content, commentType: 'text', publishedDate, author: { uniqueName } });
-const failedBuild = (id: number) => ({ id, result: 'failed', definition: { name: 'CI' } });
+const failedBuild = (id: number) => ({ id, result: 'failed', definition: { id: 1, name: 'CI' } });
 
 test('a failed build goes back to crew once, with the end of its log', async () => {
   const { azure, feed, item, nextRound } = setUpPullRequest();
-  azure.builds = [failedBuild(1), { id: 2, result: 'succeeded', definition: { name: 'Lint' } }];
+  azure.builds = [failedBuild(1), { id: 2, result: 'succeeded', definition: { id: 2, name: 'Lint' } }];
   await feed.check();
   assert.equal(item().status, 'queued');
-  assert.deepEqual(item().continues!.feedback, ['Build of the pipeline "CI"\n\nStep "Test" failed\nExit code 1\n\nDateTests failed']);
+  assert.deepEqual(item().continues!.feedback, ['Build of the pipeline "CI" failed\n\nStep "Test" failed\nExit code 1\n\nDateTests failed']);
   nextRound();
   await feed.check();
   assert.equal(item().status, 'finished');
+});
+
+test('an older failure does not count while a newer build of that pipeline runs', async () => {
+  const { azure, feed, item } = setUpPullRequest();
+  azure.builds = [{ id: 2, definition: { id: 1, name: 'CI' } }, failedBuild(1)];
+  await feed.check();
+  assert.equal(item().status, 'finished');
+});
+
+test('a pipeline that fails without a step still counts', async () => {
+  const { azure, feed, item } = setUpPullRequest();
+  azure.builds = [failedBuild(1)];
+  const answer = globalThis.fetch;
+  mock.method(globalThis, 'fetch', async (url: string) => (url.includes('/timeline') ? new Response(null, { status: 204 }) : answer(url)));
+  await feed.check();
+  assert.deepEqual(item().continues!.feedback, ['Build of the pipeline "CI" failed']);
+});
+
+test('a round that is not on the pull request yet starts no other, and still sees the merge', async () => {
+  const { azure, queue, feed, item } = setUpPullRequest();
+  queue.setDelivery(item().id, { state: 'held', message: 'Look' });
+  azure.builds = [failedBuild(1)];
+  await feed.check();
+  assert.equal(item().status, 'finished');
+  azure.status = 'abandoned';
+  await feed.check();
+  assert.equal(item().pullRequest!.state, 'closed');
 });
 
 test('open comments of listed people go back, with their place in the code', async () => {
@@ -275,6 +302,9 @@ test('after three rounds a person has to look', async () => {
   await feed.check();
   assert.equal(item().status, 'finished');
   assert.match(item().pullRequest!.note!, /all 3 rounds are used/);
+  azure.builds = [{ id: 5, result: 'succeeded', definition: { id: 1, name: 'CI' } }];
+  await feed.check();
+  assert.equal(item().pullRequest!.note, undefined);
 });
 
 test('a merged pull request is shown as merged and not read again', async () => {

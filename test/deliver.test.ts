@@ -7,7 +7,7 @@ import { afterEach, mock, test } from 'node:test';
 import { azureBoards } from '../src/azure-boards.ts';
 import { azureRepos, parseAzureRepo } from '../src/azure-repos.ts';
 import { parseConfig } from '../src/config.ts';
-import { deliver, type DeliverInput, type Delivery } from '../src/deliver.ts';
+import { deliver, type DeliverInput } from '../src/deliver.ts';
 import { SourceRepo } from '../src/git.ts';
 import type { RunResult } from '../src/run.ts';
 
@@ -59,26 +59,26 @@ function azure(open: number[] = [], status = 'active') {
   return created;
 }
 
-const draftOf = (delivery: Delivery | undefined) => [delivery?.state, delivery?.draft];
-
 test('go: pushes the branch and opens a pull request linked to the work item', async () => {
   const run = await finishedRun();
   const created = azure();
   const delivery = await run.send();
   assert.deepEqual(delivery, {
-    state: 'opened', draft: false, url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7',
+    state: 'opened', url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7',
     pullRequest: { id: 7, branch: 'factory/feat/date' },
   });
   assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
   assert.equal(created[0]!.sourceRefName, 'refs/heads/factory/feat/date');
   assert.equal(created[0]!.targetRefName, 'refs/heads/main');
+  assert.equal(created[0]!.isDraft, false);
   assert.deepEqual(created[0]!.workItemRefs, [{ id: '42' }]);
 });
 
 test('no-go and a skipped check open as a draft that says why', async () => {
   const created = azure();
-  assert.deepEqual(draftOf(await (await finishedRun('a', { outcome: 'no-go', blocking: ['SQL injection'] })).send()), ['opened', true]);
-  assert.deepEqual(draftOf(await (await finishedRun('a', { skippedChecks: ['no browser'] })).send()), ['opened', true]);
+  await (await finishedRun('a', { outcome: 'no-go', blocking: ['SQL injection'] })).send();
+  await (await finishedRun('a', { skippedChecks: ['no browser'] })).send();
+  assert.deepEqual(created.map(({ isDraft }) => isDraft), [true, true]);
   assert.match(created[0]!.description as string, /## Blocking\n\n- SQL injection/);
   assert.match(created[1]!.description as string, /## Checks that did not run\n\n- no browser/);
 });
@@ -166,9 +166,19 @@ test('a later round never replaces what a person pushed', async () => {
   run.git(...commit, 'fix: by hand', '--allow-empty');
   run.git('push', '-q', run.remote, 'theirs:refs/heads/factory/feat/date');
   const created = azure();
-  await assert.rejects(run.send(false, pullRequest), /has commits that this run did not start from/);
+  await assert.rejects(run.send(false, pullRequest), /got other commits during this run/);
   assert.equal(run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date').split('\t')[0], run.git('rev-parse', 'theirs'));
   assert.deepEqual(created, []);
+});
+
+test('a second try finds its commits on the branch, below what a person pushed since', async () => {
+  const run = await finishedRun();
+  run.git('checkout', '-q', '-b', 'theirs', 'main');
+  run.git(...commit, 'fix: by hand', '--allow-empty');
+  run.git('push', '-q', run.remote, 'theirs:refs/heads/factory/feat/date');
+  const created = azure();
+  assert.equal((await run.send(false, pullRequest))?.state, 'opened');
+  assert.equal(created.length, 1);
 });
 
 test('nothing is pushed to a pull request that is no longer open', async () => {

@@ -119,9 +119,10 @@ function answerButton(item) {
 const PULL_REQUEST = { open: 'Pull request', merged: 'Merged pull request', closed: 'Closed pull request' };
 
 function pullRequest({ pullRequest: request, delivery: sent }) {
+  // Before 0.6.0 only the delivery had the address.
+  if (!request && sent?.url) request = { url: sent.url, state: 'open' };
   if (!request) return undefined;
-  const label = sent?.draft && request.state === 'open' ? 'Draft pull request' : PULL_REQUEST[request.state];
-  const link = el('a', { href: request.url, target: '_blank', rel: 'noreferrer', textContent: label });
+  const link = el('a', { href: request.url, target: '_blank', rel: 'noreferrer', textContent: PULL_REQUEST[request.state] });
   const more = [request.rounds && `back to crew ${request.rounds}×`, request.note].filter(Boolean).join('. ');
   return el('p', { className: 'reason' }, link, more && ` ${more}`);
 }
@@ -152,7 +153,7 @@ function finishedCard(item) {
     fold(item, 'Task', item.brief),
     el('div', { className: 'actions' },
       result.outcome === 'blocked' && answerButton(item),
-      canSend && button(item.delivery.state === 'held' ? 'Push and open pull request' : 'Try to send it again', item, post(item, 'deliver')),
+      canSend && button(item.delivery.state === 'failed' ? 'Try to send it again' : item.pullRequest ? 'Push to the pull request' : 'Push and open pull request', item, post(item, 'deliver')),
       button('Run again', item, post(item, 'retry')),
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`))));
 }
