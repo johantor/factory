@@ -10,7 +10,7 @@ with the real Claude on a real project.
 
 ## Run it
 
-You need Docker 28 or later, git and Node 22.18 or later. The repository you point it at needs a committed
+You need Docker 28 or later, git and Node 26 or later. The repository you point it at needs a committed
 `.claude/crew.md` (`/crew:init` writes one).
 
 ```bash
