@@ -147,7 +147,9 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
     const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
     result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log).catch((error: Error) => {
       input.signal.throwIfAborted();
-      result.skippedChecks.push(`The proof could not be collected. ${error.message}`);
+      // The pull request can be public, and the message can name a folder on this computer.
+      log(`The proof could not be collected: ${error.message}`);
+      result.skippedChecks.push('The proof could not be collected');
       return undefined;
     });
   }

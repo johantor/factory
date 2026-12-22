@@ -179,7 +179,7 @@ test('runs', concurrency, async (t) => {
       writeFileSync(join(dir, 'broken-proof/proof'), 'in the way');
       const { result } = await runOnce('broken-proof', config());
       assert.equal(result.outcome, 'go', result.reason);
-      assert.match(result.skippedChecks[0]!, /proof could not be collected/);
+      assert.deepEqual(result.skippedChecks, ['The proof could not be collected']);
       const stopped = await runOnce('stuck-proof', config(), { stopAt: 'Collecting the proof' });
       assert.deepEqual([stopped.result.outcome, stopped.result.reason], ['failed', 'Stopped by the user']);
     }),
