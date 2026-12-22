@@ -7,6 +7,7 @@ const form = $('add');
 /** Which `details` the user opened, by item and title: a refresh redraws them. */
 const opened = new Set();
 let drawn = '';
+let drawnFeeds = '';
 
 /** Builds an element. Text only ever goes in as text, since briefs and crew's output are untrusted. */
 function el(tag, properties = {}, ...children) {
@@ -178,12 +179,15 @@ function draw(state) {
 async function refresh() {
   try {
     const { feeds, ...state } = await api('GET', '/api/state');
-    $('feeds').replaceChildren(...feeds.map(feedLine));
-    $('check').hidden = !feeds.length;
-    const text = JSON.stringify(state);
-    // An unchanged page is left alone, so a refresh does not take the focus or a text selection.
+    const [text, feedsText] = [JSON.stringify(state), JSON.stringify(feeds)];
+    // An unchanged part is left alone, so a refresh does not take the focus or a text selection.
     if (text !== drawn) draw(state);
     drawn = text;
+    if (feedsText !== drawnFeeds) {
+      $('feeds').replaceChildren(...feeds.map(feedLine));
+      $('check').hidden = !feeds.length;
+    }
+    drawnFeeds = feedsText;
   } catch (error) {
     drawn = '';
     $('summary').textContent = error instanceof TypeError ? 'The factory does not answer. Is it running?' : error.message;

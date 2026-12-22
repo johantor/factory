@@ -21,6 +21,8 @@ export interface FeedOptions {
   load: (repo: string) => Config;
   /** Called after items were added. */
   added: () => void;
+  /** Ends every check, also one that the site started. */
+  stop: AbortSignal;
 }
 
 /** Fills the queue from each repo's saved query. */
@@ -33,29 +35,30 @@ export class Feed {
     this.options = options;
   }
 
-  async run(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      await this.check(signal).catch((error: Error) => console.error(`The check for new work failed: ${error.message}`));
-      await sleep(CHECK_MS, undefined, { signal }).catch(() => {});
+  async run(): Promise<void> {
+    const { stop } = this.options;
+    while (!stop.aborted) {
+      await this.check().catch((error: Error) => console.error(`The check for new work failed: ${error.message}`));
+      await sleep(CHECK_MS, undefined, { signal: stop }).catch(() => {});
     }
   }
 
   /** Checks every query now, or joins the check that is under way. */
-  check(signal?: AbortSignal): Promise<void> {
-    this.checking ??= this.checkAll(signal).finally(() => (this.checking = undefined));
+  check(): Promise<void> {
+    this.checking ??= this.checkAll().finally(() => (this.checking = undefined));
     return this.checking;
   }
 
-  private async checkAll(signal?: AbortSignal): Promise<void> {
+  private async checkAll(): Promise<void> {
     const status: FeedStatus[] = [];
     for (const repo of this.options.repos()) {
-      if (signal?.aborted) return;
+      if (this.options.stop.aborted) return;
       const checkedAt = new Date().toISOString();
       const problems: string[] = [];
       try {
         const config = this.options.load(repo);
         if (!config.feed) continue;
-        await this.fill(repo, config, config.feed.query, problems, signal);
+        await this.fill(repo, config, config.feed.query, problems);
       } catch (error) {
         problems.push((error as Error).message);
       }
@@ -66,8 +69,8 @@ export class Feed {
   }
 
   /** Adds what a person should look at to `problems`. */
-  private async fill(repo: string, config: Config, query: string, problems: string[], signal?: AbortSignal): Promise<void> {
-    const { queue } = this.options;
+  private async fill(repo: string, config: Config, query: string, problems: string[]): Promise<void> {
+    const { queue, stop } = this.options;
     const tracker = trackerOf(config)!;
     const found = await tracker.query(query);
     if (found.length > MAX_FOUND) throw new Error(`The query finds ${found.length} items; narrow it to ${MAX_FOUND} at most`);
@@ -75,8 +78,8 @@ export class Feed {
     queue.keepFed(repo, found);
 
     for (const id of found) {
+      if (stop.aborted) return;
       if (queue.wasFed(repo, id)) continue;
-      if (signal?.aborted) return;
       if (queue.waiting(repo) >= MAX_WAITING) {
         problems.push(`${MAX_WAITING} items are waiting, so the rest of the query was not looked at`);
         return;
@@ -84,8 +87,8 @@ export class Feed {
       const item = await tracker.read(id).catch((error: Error) => void problems.push(`${id} was not taken. ${error.message}`));
       if (!item) continue;
       const { brief, changedBy } = item;
-      // A person can have added it by hand while it was being read.
-      if (queue.wasFed(repo, id)) continue;
+      // While it was being read, the factory can have been stopped, or a person can have added it by hand.
+      if (stop.aborted || queue.wasFed(repo, id)) continue;
       if (config.people.includes(changedBy.toLowerCase())) queue.add({ repo, workItem: id, brief, fed: true });
       else problems.push(`${id} was not taken: ${changedBy || 'an unknown person'} changed it last and is not under people`);
     }

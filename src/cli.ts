@@ -46,7 +46,8 @@ async function start(lan: boolean): Promise<number> {
   const worker = new Worker(queue, runItem, deliverItem);
   const repos = () => readdirSync(REPOS).filter((name) => existsSync(join(REPOS, name, 'factory.yml'))).sort();
   const load = (repo: string) => loadConfig(join(REPOS, repo));
-  const feed = new Feed({ queue, repos, load, added: () => worker.wake() });
+  const stopFeed = new AbortController();
+  const feed = new Feed({ queue, repos, load, added: () => worker.wake(), stop: stopFeed.signal });
   const site = createSite({
     key,
     queue,
@@ -72,8 +73,7 @@ async function start(lan: boolean): Promise<number> {
     queue.interrupted(item.id);
   }
   worker.wake();
-  const stopFeed = new AbortController();
-  const feeding = feed.run(stopFeed.signal);
+  const feeding = feed.run();
 
   await new Promise<void>((resolve) => {
     for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => resolve());

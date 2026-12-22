@@ -8,6 +8,7 @@ import { Feed } from '../src/feed.ts';
 import { Queue } from '../src/queue.ts';
 
 process.env.FACTORY_ADO_TOKEN = 'secret';
+const never = new AbortController().signal;
 afterEach(() => mock.restoreAll());
 
 const QUERY = '11111111-2222-3333-4444-555555555555';
@@ -33,7 +34,7 @@ function setUp(found: number[], changedBy: Record<number, string> = {}) {
   const file = join(mkdtempSync(join(tmpdir(), 'factory-')), 'queue.json');
   const queue = new Queue(file);
   let woken = 0;
-  const feed = new Feed({ queue, repos: () => ['site'], load: () => config, added: () => woken++ });
+  const feed = new Feed({ queue, repos: () => ['site'], load: () => config, added: () => woken++, stop: never });
   const ids = () => queue.items.map((item) => item.workItem);
   return { boards, urls, file, queue, feed, ids, woken: () => woken };
 }
@@ -48,7 +49,7 @@ test('takes each item once, in the order of the query, also after a restart', as
   assert.ok(woken() > 0);
   queue.remove(queue.items[0]!.id);
   const restarted = new Queue(file);
-  await new Feed({ queue: restarted, repos: () => ['site'], load: () => config, added: () => {} }).check();
+  await new Feed({ queue: restarted, repos: () => ['site'], load: () => config, added: () => {}, stop: never }).check();
   assert.deepEqual(restarted.items.map((item) => item.workItem), ['3'], 'a removed item stays out');
 });
 
@@ -66,16 +67,23 @@ test('an item that left the query and came back is work again', async () => {
 test('an item that still has to run is not taken twice, whatever the query does', async () => {
   const { feed, boards, queue, ids } = setUp([7]);
   await feed.check();
-  const { id } = queue.take()!;
-  queue.finish(id, {
-    outcome: 'blocked', reason: 'Which?', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
-  }, { pause: false });
+  const id = queue.items[0]!.id;
+  const finish = (outcome: 'go' | 'blocked') => {
+    queue.take();
+    queue.finish(id, {
+      outcome, reason: 'Which?', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+    }, { pause: false });
+  };
+  finish('blocked');
   boards.found = [];
   await feed.check();
   queue.answer(id, 'Blue');
   boards.found = [7];
   await feed.check();
   assert.deepEqual(ids(), ['7']);
+  finish('go');
+  await feed.check();
+  assert.deepEqual(ids(), ['7'], 'it did not leave the query after its run');
 });
 
 test('an item that is added by hand while it is read is not taken twice', async () => {
@@ -93,10 +101,10 @@ test('a stop ends the check, and a check that throws does not end the factory', 
   const { queue, ids } = setUp([7]);
   const stop = new AbortController();
   const errors = mock.method(console, 'error', () => stop.abort());
-  const feed = new Feed({ queue, repos: () => { throw new Error('No folder'); }, load: () => config, added: () => {} });
-  await feed.run(stop.signal);
+  const feed = new Feed({ queue, repos: () => { throw new Error('No folder'); }, load: () => config, added: () => {}, stop: stop.signal });
+  await feed.run();
   assert.match(errors.mock.calls[0]!.arguments[0], /No folder/);
-  await new Feed({ queue, repos: () => ['site'], load: () => config, added: () => {} }).check(stop.signal);
+  await new Feed({ queue, repos: () => ['site'], load: () => config, added: () => {}, stop: stop.signal }).check();
   assert.deepEqual(ids(), []);
 });
 

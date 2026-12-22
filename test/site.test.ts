@@ -14,7 +14,7 @@ const key = 'k'.repeat(24);
 const dir = mkdtempSync(join(tmpdir(), 'factory-'));
 const queue = new Queue(join(dir, 'queue.json'));
 const worker = new Worker(queue, () => new Promise(() => {}));
-const feed = new Feed({ queue, repos: () => ['site'], load: () => { throw new Error('No factory.yml'); }, added: () => {} });
+const feed = new Feed({ queue, repos: () => ['site'], load: () => { throw new Error('No factory.yml'); }, added: () => {}, stop: new AbortController().signal });
 const site = createSite({
   key, queue, worker, feed,
   repos: () => ['site'],
