@@ -66,7 +66,7 @@ function details(item, title, ...content) {
   return element;
 }
 
-const isImage = (file) => /\.(png|jpe?g|webp|gif)$/i.test(file);
+const isImage = (file) => /\.(png|jpe?g|gif)$/i.test(file);
 
 function proof(item) {
   const files = item.result.proof ?? [];

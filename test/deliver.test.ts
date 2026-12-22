@@ -54,6 +54,8 @@ function azure(open: number[] = [], status = 'active') {
     if (/pullrequests\/\d+\?/.test(url)) return Response.json({ status });
     if (url.includes('/attachments/')) {
       const name = /attachments\/([^?]+)/.exec(url)![1]!;
+      assert.equal(new Headers(init.headers).get('content-type'), 'application/octet-stream');
+      assert.equal(Buffer.from(init.body as Uint8Array).toString(), 'PNG');
       if (name.includes('refused')) return Response.json({ message: 'Too large' }, { status: 413 });
       return Response.json({ url: `https://files/${name.slice(9)}` }, { status: 201 });
     }
@@ -181,14 +183,27 @@ test('the proof goes on the pull request, pictures as pictures and text as text'
 });
 
 test('proof that cannot be uploaded does not undo the pull request', async () => {
-  const run = await finishedRun('a', { proof: [{ file: 'refused.png', caption: 'After' }] });
+  const run = await finishedRun('a', { proof: [{ file: 'refused.png', caption: 'After' }, { file: 'a.txt', caption: 'Text' }] });
   mkdirSync(join(run.runDir, 'proof'));
   writeFileSync(join(run.runDir, 'proof/refused.png'), 'PNG');
-  azure();
+  writeFileSync(join(run.runDir, 'proof/a.txt'), 'kept');
+  const created = azure();
   const delivery = await run.send();
   assert.equal(delivery?.state, 'opened');
   assert.equal(delivery?.pullRequest?.id, 7);
-  assert.match(delivery!.message!, /proof is not on the pull request\. .*Too large/);
+  assert.match(JSON.stringify(created[1]), /kept/);
+  assert.match(delivery!.message!, /refused\.png is not on the pull request.*Too large/);
+});
+
+test('a later round whose comment is refused can be sent again', async () => {
+  const run = await finishedRun();
+  azure();
+  const answer = globalThis.fetch;
+  mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) =>
+    (url.includes('/threads') ? Response.json({ message: 'Busy' }, { status: 503 }) : answer(url, init)));
+  await assert.rejects(run.send(false, pullRequest), /Busy/);
+  azure();
+  assert.equal((await run.send(false, pullRequest))?.state, 'opened');
 });
 
 test('a later round never replaces what a person pushed', async () => {

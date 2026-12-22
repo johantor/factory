@@ -112,11 +112,11 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
     log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
   }
 
+  await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   // After the page check: the branch can hold work that is half done.
   if (input.continues) await restore(sandbox, input.continues, input.pullRequestBranch !== undefined);
 
   log('Running crew');
-  await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   const session = await runCrew(input, sandbox);
   result.usd = session.usd;
   if (!session.crew) throw new Error(session.error);
@@ -124,11 +124,6 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   // A run that stops early may not name the branch it went on with, and the next one needs its commits.
   const branch = session.crew.branch ?? input.continues?.branch;
   Object.assign(result, { reason, blocking, skippedChecks });
-  if (session.crew.proof.length) {
-    log('Collecting the proof');
-    const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
-    result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log);
-  }
 
   if (branch) {
     log(`Collecting the commits on ${branch}`);
@@ -142,6 +137,12 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
   if (input.pullRequestBranch) result.branch = branch;
   // Crew's word is not enough: otherwise a `go` has to come with commits.
   else if (outcome === 'go' && result.commits.length === 0) throw new Error('Crew reported go, but there are no new commits');
+  // After the commits: those must not be lost to a problem with the proof.
+  if (session.crew.proof.length) {
+    log('Collecting the proof');
+    const secrets = [CLAUDE_LOGINS[config.claudeLogin], ...config.secrets].map((name) => process.env[name] ?? '');
+    result.proof = await collectProof(sandbox, session.crew.proof, runDir, secrets, log);
+  }
   result.outcome = outcome;
 }
 
@@ -174,7 +175,7 @@ async function keepOutOfGit(sandbox: Sandbox, paths: string[]): Promise<void> {
   if (seen) throw new Error(`Crew could commit a file that factory.yml lists under files. Take it out of git and ignore it:\n${seen}`);
 }
 
-/** Brings back the branch and the plan of the run that this one continues. */
+/** Brings back the branch, the plan and the proof of the run that this one continues. */
 async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, hasPullRequest: boolean): Promise<void> {
   const bundle = join(fromRunDir, 'result.bundle');
   const heads: string[] = [];
@@ -201,6 +202,9 @@ async function restore(sandbox: Sandbox, { fromRunDir, branch }: Continuation, h
   const plans = existsSync(fromRunDir) ? readdirSync(fromRunDir).filter((name) => PLAN_FILE.test(name)) : [];
   const dir = await planDirectory(sandbox);
   await sandbox.copyToAgent(plans.map((name) => ({ from: join(fromRunDir, name), to: posix.join(dir, name) })));
+  // A picture from before the change cannot be taken again.
+  const proof = join(fromRunDir, 'proof');
+  if (existsSync(proof)) await sandbox.copyToAgent(readdirSync(proof).map((name) => ({ from: join(proof, name), to: PROOF_DIR })));
 }
 
 async function runCrew(input: RunInput, sandbox: Sandbox) {

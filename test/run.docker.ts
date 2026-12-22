@@ -147,12 +147,12 @@ test('runs', concurrency, async (t) => {
         continues: { fromRunDir: asked.runDir, branch: 'feat/date', answers: [{ question: 'Which?', answer: 'Blue' }], feedback: ['Which colour?'] },
         pullRequestBranch: 'factory/feat/date',
       })).result;
-      assert.match((await answer('round-question-a')).reason, /asked$/, 'its commit is still there');
+      assert.match((await answer('round-question-a')).reason, /asked before$/, 'its commit and its proof are still there');
       writeFileSync(join(clone, 'by-hand-2'), '');
       hand('add', '-A');
       hand('commit', '-qm', 'fix: by hand again');
       hand('push', '-q');
-      assert.match((await answer('round-question-b')).reason, /theirs$/, 'the pull request wins');
+      assert.match((await answer('round-question-b')).reason, /theirs before$/, 'the pull request wins');
     }),
     t.test('a question before the first commit names no branch', async () => {
       const { result } = await runOnce('early-question', config());

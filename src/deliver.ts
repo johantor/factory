@@ -77,32 +77,28 @@ async function push(input: DeliverInput, host: CodeHost): Promise<Delivery> {
   const { id, url } = await host.open({
     branch, baseBranch: config.baseBranch, title, description: describe(result), draft, workItem,
   });
-  const message = result.proof?.length ? await comment(host, id, input) : undefined;
+  // Not worth a failed delivery: the pull request is there, and the site shows the proof.
+  const message = await comment(host, id, input).catch((error: Error) => `The proof is not on the pull request, so look at it here. ${error.message}`);
   return { state: 'opened', url, ...(message && { message }), pullRequest: { id, branch } };
 }
 
-/** Comments on the pull request, with the run's proof. Returns what went wrong: the pull request is there either way. */
+/** Comments on the pull request, with the run's proof. Returns which files are not there. */
 async function comment(host: CodeHost, id: number, { result, runDir }: DeliverInput, text?: string): Promise<string | undefined> {
-  const parts = text ? [text] : [];
-  let problem: string | undefined;
-  try {
-    const proof: string[] = [];
-    for (const { file, caption } of result.proof ?? []) {
+  const proof: string[] = [];
+  const problems: string[] = [];
+  for (const { file, caption } of result.proof ?? []) {
+    try {
       const content = readFileSync(join(runDir, 'proof', file));
       const title = caption.replace(/[\\`*_[\]<>]/g, '\\$&');
       if (isImage(file)) proof.push(`**${title}**\n\n![${title}](${await host.attach(id, file, content)})`);
       else proof.push(`**${title}**\n\n${codeBlock(content.toString('utf8'))}`);
+    } catch (error) {
+      problems.push(`${file} is not on the pull request, so look at it here. ${(error as Error).message}`);
     }
-    if (proof.length) parts.push('## Proof', ...proof);
-  } catch (error) {
-    problem = `The proof is not on the pull request. ${(error as Error).message}`;
   }
-  try {
-    if (parts.length) await host.comment(id, parts.join('\n\n'));
-  } catch (error) {
-    problem = `The comment is not on the pull request. ${(error as Error).message}`;
-  }
-  return problem;
+  const parts = [...(text ? [text] : []), ...(proof.length ? ['## Proof', ...proof] : [])];
+  if (parts.length) await host.comment(id, parts.join('\n\n'));
+  return problems.join('\n') || undefined;
 }
 
 /** A fence that the text cannot close. */

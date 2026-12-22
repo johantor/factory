@@ -74,8 +74,12 @@ yours, and a policy can then stop you from approving them. A repository without 
 Crew saves proof of its work, and the factory puts it in a comment on the pull request: screenshots before
 and after a visible change, request and response for an API, the output of a job. The site shows it too.
 
+It takes at most 20 files of 5 MB each: `.png`, `.jpg`, `.gif`, `.txt`, `.md`, `.json` and `.log`. The comment shows
+the first 3000 characters of a text; the run folder has all of it.
+
 Everyone who can read the pull request sees it, so give the run test data only. The factory takes the values
-of `secrets` and the Claude login out of text files. It cannot see them in a picture.
+of `secrets` and the Claude login out of text files, but not when they are encoded, as in a `Basic` header, and
+not out of a picture.
 
 ### Feedback on the pull request
 

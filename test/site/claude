@@ -39,7 +39,7 @@ case "$prompt" in
     echo "GET /api/news 200, token $FEED_TOKEN" >/tmp/proof/request.txt
     head -c 5000001 /dev/zero >/tmp/proof/huge.log
     echo '#!/bin/sh' >/tmp/proof/run.sh
-    proof='[{"file":"after.png","caption":"The date\non a phone"},{"file":"request.txt","caption":"The API"},
+    proof='[{"file":"/tmp/proof/after.png","caption":"The date\non a phone"},{"file":"request.txt","caption":"The API"},
       {"file":"huge.log","caption":""},{"file":"run.sh","caption":""},{"file":"gone.png","caption":""},{"file":"../../etc/passwd","caption":""}]' ;;
   *scenario:hang*) commit; sleep 600 ;;
   *scenario:crash*) echo "Invalid login" >&2; exit 1 ;;
@@ -49,8 +49,11 @@ case "$prompt" in
   *scenario:round-question*'<answer>'*)
     [ -f by-hand-2 ] && found+=(theirs)
     grep -q asked server.mjs && found+=(asked)
+    [ -f /tmp/proof/before.png ] && found+=(before)
     git commit -q --allow-empty -m "feat: answered" ;;
-  *scenario:round-question*) echo asked >>server.mjs; git commit -qam "feat: asked"; outcome=blocked ;;
+  *scenario:round-question*)
+    echo asked >>server.mjs; git commit -qam "feat: asked"; outcome=blocked
+    printf 'PNG' >/tmp/proof/before.png; proof='[{"file":"before.png","caption":""}]' ;;
   *scenario:round*'<feedback>'*)
     # A person pushed `by-hand` to the pull request after the run that this one continues.
     [ -f by-hand ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
