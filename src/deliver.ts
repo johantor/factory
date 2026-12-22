@@ -46,7 +46,7 @@ export async function deliver(input: DeliverInput, given?: CodeHost): Promise<De
   if (result.outcome !== 'go' && result.outcome !== 'no-go') return undefined;
   if (!pullRequest && !result.commits.length) return undefined;
   const host = given ?? codeHostOf(config);
-  if (!host) return { state: 'local', message: 'The repository has no HTTPS address in Azure Repos, so the commits stay in the run folder' };
+  if (!host) return { state: 'local', message: 'The repository has no HTTPS address in Azure Repos or on GitHub, so the commits stay in the run folder' };
   return push(input, host);
 }
 

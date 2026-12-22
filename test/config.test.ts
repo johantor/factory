@@ -25,7 +25,7 @@ const refused: [name: string, yaml: string, message: RegExp][] = [
   ['a service that would replace the proxy', `${MINIMAL}services: { egress: { image: x } }`, /not a usable service name/],
   ['a number where text is needed', `${MINIMAL}env: { PORT: 80 }`, /put the value in quotes/],
   ['an API key', `${MINIMAL}env: { ANTHROPIC_API_KEY: x }`, /claudeLogin/],
-  ['the Azure DevOps token as a secret', `${MINIMAL}secrets: [FACTORY_ADO_TOKEN]`, /stays outside the run/],
+  ['the Azure DevOps token as a secret', `${MINIMAL}secrets: [FACTORY_ADO_TOKEN]`, /stay outside the run/],
   ['a value in place of a secret name', `${MINIMAL}secrets: ["abc=123"]`, /not their values/],
   ['a feed that nobody may fill', `${BOARDS}feed: { query: 11111111-2222-3333-4444-555555555555 }`, /list under people/],
   ['a query by name', `${BOARDS}people: [a@b.c]\nfeed: { query: Ready }`, /ID of a saved query/],
