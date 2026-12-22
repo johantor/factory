@@ -44,22 +44,26 @@ The factory needs a token for the place where the code and the work items live. 
   requests read and write, and actions read. To push a change to a workflow, it needs workflows write too.
 
 Give the factory an account of its own. With your token its pull requests count as yours, and a policy can then
-stop you from approving them.
+stop you from approving them. On GitHub such an account has to be a member of the organization that owns the
+repositories, since a fine-grained token covers one owner. For a repository of your own account, use your own token.
 
 ### On GitHub
 
 Set `repo` to the `https://github.com/…` address. With `githubIssues: true` the work items are that repository's
-issues, and `people` holds user names. `examples/node` shows it. Three things differ from Azure DevOps:
+issues, and `people` holds user names. `examples/node` shows it. This differs from Azure DevOps:
 
+- With `azureBoards` and a repository on GitHub, `people` needs both names of a person: the sign-in address and the user name.
 - Only GitHub Actions counts as a build. Other checks do not send a pull request back to crew.
 - A picture of the proof is a commit under `refs/factory/proof/`, on no branch. In a public repository everyone can see it.
+- Every comment by a listed person counts, except an approving review. Only comments on a line can be resolved first.
+- Merging closes the issue only when `baseBranch` is the repository's default branch.
 - In a private repository on GitHub's free plan there are no drafts, so the title starts with `Draft:`.
 
 ## Let a query fill the queue
 
 With `people` and `feed` in `factory.yml`, the factory checks a saved Azure Boards query every five
-minutes and queues what it finds, in the query's order. With GitHub issues, `feed: { label: factory }` takes the open
-issues with that label, oldest first. Such a query can match a column, an assignee or a tag.
+minutes and queues what it finds, in the query's order. Such a query can match a column, an assignee or a tag.
+With GitHub issues, `feed: { label: factory }` takes the open issues with that label, oldest first.
 
 An item is taken only when someone under `people` was the last to change it. Any change counts, a new
 priority too: it approves the whole text as it is then, whoever wrote it. On GitHub only a change to the title or the

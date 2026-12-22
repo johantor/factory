@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - GitHub: `repo` can be a `https://github.com/` address, and `githubIssues: true` takes work from the repository's issues, by hand or by label. Failed GitHub Actions and open review comments go back to crew. Set `FACTORY_GITHUB_TOKEN`; the README lists its permissions.
 
+### Security
+
+- What crew says can no longer load a picture, hide text or notify a person in a pull request.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

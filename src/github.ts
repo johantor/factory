@@ -27,16 +27,13 @@ export async function readGitHubText(path: string, token: string): Promise<strin
   return (await request(path, token)).text();
 }
 
-/** Keeps `@name` from notifying a stranger. In code it does not, and there the text has to stay exact. */
-export function withoutMentions(markdown: string): string {
-  return markdown.replace(/(`+)[^]*?\1|@(?=[a-z\d])/gi, (found) => (found === '@' ? '@\u200b' : found));
-}
-
 export function gitHubAuth(token: string): string {
   return `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
 }
 
 async function request(path: string, token: string, body?: object): Promise<Response> {
+  // Checked here, since fetch would repeat the token in its own error.
+  if (/[^!-~]/.test(token)) throw new Error('FACTORY_GITHUB_TOKEN holds a space or a line break');
   const response = await fetch(API + path, {
     method: body ? 'POST' : 'GET',
     headers: {

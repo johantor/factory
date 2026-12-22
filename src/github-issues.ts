@@ -1,4 +1,5 @@
-import { callGitHub, queryGitHub, withoutMentions, type GitHubRepo } from './github.ts';
+import { callGitHub, queryGitHub, type GitHubRepo } from './github.ts';
+import { harmless } from './markdown.ts';
 import type { Tracker } from './tracker.ts';
 
 interface Person {
@@ -14,6 +15,7 @@ interface Issue {
   timelineItems: { nodes: { actor: Person | null; createdAt: string }[] };
 }
 
+const MAX_PAGES = 5;
 const ISSUE = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -29,16 +31,23 @@ export function gitHubIssues(repo: GitHubRepo, token: string): Tracker {
     async read(id) {
       const { repository } = await queryGitHub<{ repository: { issue: Issue } }>(ISSUE, { ...repo, number: Number(id) }, token);
       const { issue } = repository;
-      return { brief: `# Issue ${id}: ${issue.title}\n\n${issue.body.trim()}`.trim() + '\n', changedBy: lastChangedBy(issue) };
+      // Nobody sees an HTML comment on the page, so nobody approves it.
+      const body = issue.body.replace(/<!--[^]*?(-->|$)/g, '').trim();
+      return { brief: `# Issue ${id}: ${issue.title}\n\n${body}`.trim() + '\n', changedBy: lastChangedBy(issue) };
     },
     async query(label) {
-      const search = new URLSearchParams({ labels: label, sort: 'created', direction: 'asc', per_page: '100' });
-      // GitHub lists pull requests as issues too.
-      const found = await callGitHub<{ number: number; pull_request?: object }[]>(`${api}?${search}`, token);
-      return found.filter((issue) => !issue.pull_request).map(({ number }) => String(number));
+      const ids: string[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const search = new URLSearchParams({ labels: label, sort: 'created', direction: 'asc', per_page: '100', page: String(page) });
+        // GitHub lists pull requests as issues too.
+        const found = await callGitHub<{ number: number; pull_request?: object }[]>(`${api}?${search}`, token);
+        ids.push(...found.filter((issue) => !issue.pull_request).map(({ number }) => String(number)));
+        if (found.length < 100) return ids;
+      }
+      throw new Error(`More than ${MAX_PAGES * 100} open issues and pull requests have the label ${label}`);
     },
     async comment(id, text) {
-      await callGitHub(`${api}/${id}/comments`, token, { body: withoutMentions(text) });
+      await callGitHub(`${api}/${id}/comments`, token, { body: harmless(text) });
     },
   };
 }

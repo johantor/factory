@@ -1,5 +1,5 @@
 import type { CodeHost, Feedback } from './code-host.ts';
-import { callGitHub, queryGitHub, readGitHubText, withoutMentions, type GitHubRepo } from './github.ts';
+import { callGitHub, queryGitHub, readGitHubText, type GitHubRepo } from './github.ts';
 
 interface Pull {
   number: number;
@@ -13,6 +13,8 @@ interface WorkflowRun {
   id: number;
   run_attempt: number;
   workflow_id: number;
+  /** A workflow can run for the push and for the pull request, with different results. */
+  event: string;
   name: string | null;
   /** Null while it runs. */
   conclusion: string | null;
@@ -23,7 +25,13 @@ interface Remark {
   body: string;
   isMinimized: boolean;
   createdAt: string;
+  /** Null while its author has not submitted it: the token can belong to that author. */
+  publishedAt: string | null;
+  /** Only a review has it. */
+  state?: string;
   author: { login: string } | null;
+  /** Anyone who may write to the repository can change someone else's comment. */
+  editor: { login: string } | null;
 }
 
 interface Remarks {
@@ -32,12 +40,12 @@ interface Remarks {
   reviewThreads: { nodes: { isResolved: boolean; path: string; line: number | null; comments: { nodes: Remark[] } }[] };
 }
 
-const REMARK = 'id body isMinimized createdAt author { login }';
+const REMARK = 'id body isMinimized createdAt publishedAt author { login } editor { login }';
 const REMARKS = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       comments(last: 100) { nodes { ${REMARK} } }
-      reviews(last: 100) { nodes { ${REMARK} } }
+      reviews(last: 100) { nodes { ${REMARK} state } }
       reviewThreads(last: 100) { nodes { isResolved path line comments(last: 50) { nodes { ${REMARK} } } } }
     }
   }
@@ -46,6 +54,8 @@ const REMARKS = `query($owner: String!, $name: String!, $number: Int!) {
 const OWN = '<!-- factory -->';
 const FAILED = ['failure', 'timed_out', 'startup_failure'];
 const LOG_LINES = 60;
+/** GitHub refuses a text above 65,536 characters. */
+const MAX_BODY = 65_000;
 
 /** `linkTo` writes a work item so that GitHub links the pull request to it. */
 export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: string) => string): CodeHost {
@@ -55,8 +65,9 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
     const { repository } = await queryGitHub<{ repository: { pullRequest: Remarks } }>(REMARKS, { ...repo, number: id }, token);
     const { comments, reviews, reviewThreads } = repository.pullRequest;
     const toFeedback = (remark: Remark, place = ''): Feedback[] => {
-      if (!remark.body.trim() || remark.isMinimized || remark.body.startsWith(OWN)) return [];
-      return [{ key: `comment ${remark.id}`, text: place + remark.body, by: remark.author?.login ?? '', at: remark.createdAt }];
+      if (!remark.body.trim() || remark.isMinimized || !remark.publishedAt || remark.body.startsWith(OWN)) return [];
+      if (remark.state === 'APPROVED') return [];
+      return [{ key: `comment ${remark.id}`, text: place + remark.body, by: (remark.editor ?? remark.author)?.login ?? '', at: remark.createdAt }];
     };
     return [
       ...[...comments.nodes, ...reviews.nodes].flatMap((remark) => toFeedback(remark)),
@@ -69,14 +80,17 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
   async function failedRuns(id: number, seen: string[]): Promise<Feedback[]> {
     const { head } = await callGitHub<Pull>(`${api}/pulls/${id}`, token);
     const { workflow_runs: runs } = await callGitHub<{ workflow_runs: WorkflowRun[] }>(`${api}/actions/runs?head_sha=${head.sha}&per_page=100`, token);
-    const newest = runs.filter((run) => !runs.some((other) => other.workflow_id === run.workflow_id && other.id > run.id));
+    const newest = runs.filter((run) => !runs.some((other) => other.workflow_id === run.workflow_id && other.event === run.event && other.id > run.id));
     const keyOf = (run: WorkflowRun) => `run ${run.id}.${run.run_attempt}`;
     const failed = newest.filter((run) => FAILED.includes(run.conclusion ?? '') && !seen.includes(keyOf(run)));
     return Promise.all(failed.map(async (run) => {
       const { jobs } = await callGitHub<{ jobs: { id: number; name: string; conclusion: string | null }[] }>(`${api}/actions/runs/${run.id}/jobs?per_page=100`, token);
       const parts = await Promise.all(jobs.filter((job) => FAILED.includes(job.conclusion ?? '')).map(async (job) => {
-        // A job that never got a runner has no log.
-        const log = await readGitHubText(`${api}/actions/jobs/${job.id}/logs`, token).catch(() => '');
+        const log = await readGitHubText(`${api}/actions/jobs/${job.id}/logs`, token).catch((error: Error) => {
+          // A job that never got a runner has no log. Anything else can work at the next check.
+          if (/answered (404|410)/.test(error.message)) return '';
+          throw error;
+        });
         return `Job "${job.name}" failed\n\n${endOfFailure(log)}`.trim();
       }));
       return { key: keyOf(run), text: [`Workflow "${run.name}" failed`, ...parts].join('\n\n') };
@@ -91,7 +105,7 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
         head: request.branch,
         base: request.baseBranch,
         title: request.title,
-        body: withoutMentions(request.description) + (request.workItem ? `\n\n${linkTo(request.workItem)}` : ''),
+        body: request.description.slice(0, MAX_BODY) + (request.workItem ? `\n\n${linkTo(request.workItem)}` : ''),
         draft: request.draft,
       };
       const { number, html_url: url } = existing ?? await callGitHub<Pull>(`${api}/pulls`, token, pull).catch((error: Error) => {
@@ -102,7 +116,7 @@ export function gitHubRepo(repo: GitHubRepo, token: string, linkTo: (workItem: s
       return { id: number, url };
     },
     async comment(id, text) {
-      await callGitHub(`${api}/issues/${id}/comments`, token, { body: `${OWN}\n${withoutMentions(text)}` });
+      await callGitHub(`${api}/issues/${id}/comments`, token, { body: `${OWN}\n${text.slice(0, MAX_BODY)}` });
     },
     async attach(id, file, content) {
       // The API takes no attachments. A commit under a ref of its own is on no branch and starts no workflow.
