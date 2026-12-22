@@ -3,12 +3,17 @@ import type { RunResult } from './run.ts';
 
 export type RunItem = (item: Item, signal: AbortSignal) => Promise<RunResult>;
 
-/** Takes the queue's items one at a time: two runs of one project would share its database and port. */
+interface Current {
+  abort: AbortController;
+  stoppedByUser: boolean;
+  done: Promise<void>;
+}
+
+/** Runs the queue's items, as many at a time as the queue allows. Each run has its own containers and network. */
 export class Worker {
   private readonly queue: Queue;
   private readonly runItem: RunItem;
-  private current?: { id: string; abort: AbortController; done: Promise<void> };
-  private stoppedByUser = false;
+  private readonly current = new Map<string, Current>();
   private closing = false;
 
   constructor(queue: Queue, runItem: RunItem) {
@@ -16,45 +21,47 @@ export class Worker {
     this.runItem = runItem;
   }
 
-  /** Starts the next item if nothing runs. Call it after every change to the queue. */
+  /** Starts items while there is room. Call it after every change to the queue. */
   wake(): void {
-    if (this.current || this.closing) return;
-    const item = this.queue.take();
-    if (!item) return;
-    this.stoppedByUser = false;
-    const abort = new AbortController();
-    const done = this.process(item, abort.signal).finally(() => {
-      this.current = undefined;
-      this.wake();
-    });
-    this.current = { id: item.id, abort, done };
+    while (!this.closing) {
+      const item = this.queue.take();
+      if (!item) return;
+      const run: Current = { abort: new AbortController(), stoppedByUser: false, done: Promise.resolve() };
+      this.current.set(item.id, run);
+      run.done = this.process(item, run).finally(() => {
+        this.current.delete(item.id);
+        this.wake();
+      });
+    }
   }
 
   stop(id: string): void {
-    if (this.current?.id !== id) return;
-    this.stoppedByUser = true;
-    this.current.abort.abort();
+    const run = this.current.get(id);
+    if (!run) return;
+    run.stoppedByUser = true;
+    run.abort.abort();
   }
 
-  /** Stops the current run, waits for its cleanup, and leaves its item in the queue. */
+  /** Stops the current runs, waits for their cleanup, and leaves their items in the queue. */
   async close(): Promise<void> {
     this.closing = true;
-    this.current?.abort.abort();
-    await this.current?.done;
+    const runs = [...this.current.values()];
+    for (const run of runs) run.abort.abort();
+    await Promise.all(runs.map((run) => run.done));
   }
 
-  private async process(item: Item, signal: AbortSignal): Promise<void> {
+  private async process(item: Item, run: Current): Promise<void> {
     let result: RunResult;
     try {
-      result = await this.runItem(item, signal);
+      result = await this.runItem(item, run.abort.signal);
     } catch (error) {
       result = failure(error instanceof Error ? error.message : String(error));
     }
-    if (this.closing && !this.stoppedByUser && result.outcome === 'failed') {
+    if (this.closing && !run.stoppedByUser && result.outcome === 'failed') {
       this.queue.interrupted(item.id);
       return;
     }
-    this.queue.finish(item.id, result, { pause: result.outcome === 'failed' && !this.stoppedByUser });
+    this.queue.finish(item.id, result, { pause: result.outcome === 'failed' && !run.stoppedByUser });
   }
 }
 

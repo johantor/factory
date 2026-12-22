@@ -67,6 +67,8 @@ form { display: grid; gap: .9rem; }
 label { display: grid; gap: .3rem; font-size: .9rem; color: var(--quiet); }
 input, select, textarea { width: 100%; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: 5px; background: var(--page); color: var(--text); font: inherit; font-size: 1rem; }
 textarea { resize: vertical; }
+label.inline { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+label.inline select { width: auto; min-height: 2.75rem; background: var(--card); }
 .fetch { display: flex; align-items: end; gap: .5rem; }
 .fetch label { flex: 1; }
 

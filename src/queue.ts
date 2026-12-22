@@ -22,10 +22,13 @@ export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief'>;
 
 interface State {
   paused: boolean;
+  /** How many items may run at the same time. */
+  parallel: number;
   items: Item[];
 }
 
 const MAX_INTERRUPTIONS = 3;
+export const MAX_PARALLEL = 8;
 
 /** A request that does not fit the queue's current state. */
 export class QueueError extends Error {}
@@ -38,7 +41,8 @@ export class Queue {
   constructor(file: string) {
     this.file = file;
     // A damaged file throws here: starting empty would overwrite what is left of the queue.
-    this.state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { paused: false, items: [] };
+    const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+    this.state = { paused: false, parallel: 1, items: [], ...saved };
   }
 
   get items(): readonly Item[] {
@@ -47,6 +51,10 @@ export class Queue {
 
   get paused(): boolean {
     return this.state.paused;
+  }
+
+  get parallel(): number {
+    return this.state.parallel;
   }
 
   get(id: string): Item {
@@ -108,10 +116,20 @@ export class Queue {
     this.save();
   }
 
-  /** Marks the first queued item as running. */
+  /** A lower number lets the current runs finish; it only holds back new ones. */
+  setParallel(parallel: number): void {
+    if (!Number.isInteger(parallel) || parallel < 1 || parallel > MAX_PARALLEL) {
+      throw new QueueError(`Runs at the same time: choose 1 to ${MAX_PARALLEL}`);
+    }
+    this.state.parallel = parallel;
+    this.save();
+  }
+
+  /** Marks the first queued item as running, if there is room for it. */
   take(): Item | undefined {
     const item = this.state.items.find((candidate) => candidate.status === 'queued');
-    if (this.paused || !item) return undefined;
+    const running = this.state.items.filter((candidate) => candidate.status === 'running').length;
+    if (this.paused || !item || running >= this.parallel) return undefined;
     item.status = 'running';
     item.runId = `factory-${item.workItem ?? 'task'}-${randomBytes(4).toString('hex')}`;
     this.save();

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { accessCookie, hasAccess, isKey, isSameOrigin } from './access.ts';
 import { readProgress } from './progress.ts';
-import { QueueError, type Queue } from './queue.ts';
+import { MAX_PARALLEL, QueueError, type Queue } from './queue.ts';
 import type { Worker } from './worker.ts';
 
 export interface SiteOptions {
@@ -69,6 +69,8 @@ async function handle(options: SiteOptions, request: IncomingMessage, response: 
 function state({ queue, repos, runDir }: SiteOptions) {
   return {
     paused: queue.paused,
+    parallel: queue.parallel,
+    maxParallel: MAX_PARALLEL,
     repos: repos(),
     items: queue.items.map((item) => ({
       ...item,
@@ -90,6 +92,7 @@ async function change(options: SiteOptions, route: string, body: Body): Promise<
     if (workItem && !/^\d+$/.test(workItem)) throw new BadRequest('A work item ID is a number');
     return queue.add({ repo: repo(options, body), workItem, brief: text(body, 'brief') });
   }
+  if (route === 'POST /api/parallel') return queue.setParallel(Number(body.parallel)), {};
   if (route === 'POST /api/pause') return queue.setPaused(true), {};
   if (route === 'POST /api/resume') return queue.setPaused(false), {};
 

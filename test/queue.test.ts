@@ -79,6 +79,41 @@ test('runs the items one at a time, in order', async () => {
   assert.deepEqual(titles(queue), ['A finished', 'B finished']);
 });
 
+test('runs as many at a time as the setting says, and keeps the setting', async () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const runs = manualRuns();
+  const worker = new Worker(queue, runs.runItem);
+  const [a, b] = ['A', 'B', 'C', 'D'].map((brief) => queue.add(task(brief)));
+  queue.setParallel(2);
+  worker.wake();
+  assert.deepEqual(runs.started, ['A', 'B']);
+
+  queue.setParallel(1);
+  worker.stop(a!.id);
+  await settle();
+  assert.deepEqual(titles(queue), ['A finished', 'B running', 'C queued', 'D queued']);
+
+  queue.setParallel(3);
+  worker.wake();
+  assert.deepEqual(runs.started, ['A', 'B', 'C', 'D']);
+  worker.stop(b!.id);
+  await worker.close();
+  assert.deepEqual(titles(new Queue(file)), ['A finished', 'B finished', 'C queued', 'D queued']);
+  assert.equal(new Queue(file).parallel, 3);
+});
+
+test('a queue saved before the setting existed runs one at a time', () => {
+  const file = newFile();
+  writeFileSync(file, '{"paused": false, "items": []}');
+  assert.equal(new Queue(file).parallel, 1);
+});
+
+test('refuses a number of runs out of range', () => {
+  const queue = new Queue(newFile());
+  for (const parallel of [0, 9, 1.5, NaN]) assert.throws(() => queue.setParallel(parallel), /choose 1 to 8/);
+});
+
 test('a failed run pauses the queue, a stopped one does not', async () => {
   const queue = new Queue(newFile());
   const runs = manualRuns();

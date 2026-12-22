@@ -130,10 +130,14 @@ function draw(state) {
   fill('queue', queued.map(queuedCard), 'The queue is empty.');
   fill('finished', finished.map(finishedCard), 'Nothing has finished yet.');
 
-  $('summary').textContent = `${state.paused ? 'Paused' : running.length ? 'Working' : 'Idle'}, ${queued.length} in the queue`;
+  $('summary').textContent = `${state.paused ? 'Paused' : running.length ? `${running.length} running` : 'Idle'}, ${queued.length} in the queue`;
   $('pause').hidden = false;
-  $('pause').textContent = state.paused ? 'Resume the queue' : 'Pause after this run';
+  $('pause').textContent = state.paused ? 'Resume the queue' : 'Pause';
   $('pause').dataset.action = state.paused ? 'resume' : 'pause';
+
+  $('parallel-label').hidden = false;
+  $('parallel').replaceChildren(...Array.from({ length: state.maxParallel }, (_, index) => new Option(index + 1)));
+  $('parallel').value = state.parallel;
 
   const chosen = form.repo.value;
   form.repo.replaceChildren(...state.repos.map((name) => el('option', { textContent: name, value: name })));
@@ -166,6 +170,8 @@ function openEditor(item) {
 }
 
 $('pause').addEventListener('click', () => act($('pause'), () => api('POST', `/api/${$('pause').dataset.action}`)));
+
+$('parallel').addEventListener('change', () => act($('parallel'), () => api('POST', '/api/parallel', { parallel: $('parallel').value })));
 
 $('fetch').addEventListener('click', () => act($('fetch'), async () => {
   const { brief } = await api('POST', '/api/brief', { repo: form.repo.value, workItem: form.workItem.value });

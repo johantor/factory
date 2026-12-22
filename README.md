@@ -4,7 +4,7 @@ Takes a work item, runs [crew](https://github.com/johantor/crew) on it in a cont
 back reviewed commits. The plan for version 1 is
 [issue #1](https://github.com/johantor/factory/issues/1).
 
-**Status: milestone 2.** You add work on a site; the factory runs it one item at a time and leaves the
+**Status: milestone 2.** You add work on a site; the factory runs it and leaves the
 commits in the run's folder. It does not push or open a pull request yet, and it has not been tried
 with the real Claude on a real project.
 
@@ -29,6 +29,11 @@ repository you can pick there.
 The queue is saved on every change. If the factory stops or crashes during a run, that item goes
 back in the queue and starts over; after three times the queue pauses. A failed run pauses it too,
 since a used-up plan or a broken image would fail the next item as well.
+
+**Runs at the same time**, at the top of the site, is 1 until you change it. Each run has its own
+containers, database and network, so runs of the same repository do not touch each other. What they
+share is your Claude plan and this computer: every run can use up to its `limits.memory`, plus its
+database. Two items that change the same code still end as branches that conflict.
 
 To run one task without the site, use `node src/cli.ts run 1234 --repo ~/.factory/repos/site`, or
 `--brief task.md` in place of the ID. The exit code is 0 for `go`, 1 for any other outcome and 2
