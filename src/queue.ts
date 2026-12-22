@@ -97,9 +97,10 @@ export class Queue {
     return (this.state.fed[repo]?.includes(workItem) ?? false) || this.state.items.some(isOpen);
   }
 
-  /** Remembers which of the items that the query finds were taken, and forgets those that left it. */
+  /** Remembers which of the items that the query finds were taken, and forgets those that left it after their run. */
   keepFed(repo: string, found: string[]): void {
-    const kept = found.filter((id) => this.wasFed(repo, id));
+    const open = this.state.items.filter((item) => item.repo === repo && item.status !== 'finished').map((item) => item.workItem ?? '');
+    const kept = [...new Set([...found, ...open])].filter((id) => this.wasFed(repo, id));
     if (kept.join() === this.state.fed[repo]?.join()) return;
     this.state.fed[repo] = kept;
     this.save();

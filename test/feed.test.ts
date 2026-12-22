@@ -86,6 +86,33 @@ test('an item that still has to run is not taken twice, whatever the query does'
   assert.deepEqual(ids(), ['7'], 'it did not leave the query after its run');
 });
 
+test('an item that left the query and came back during its run is not taken twice', async () => {
+  const { feed, boards, queue, ids } = setUp([7]);
+  await feed.check();
+  const { id } = queue.take()!;
+  boards.found = [];
+  await feed.check();
+  boards.found = [7];
+  queue.finish(id, {
+    outcome: 'go', reason: '', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
+  }, { pause: false });
+  await feed.check();
+  assert.deepEqual(ids(), ['7']);
+});
+
+test('a stop while an item is read adds nothing more', async () => {
+  const { queue, ids, urls } = setUp([7, 8]);
+  const stop = new AbortController();
+  const answer = globalThis.fetch;
+  mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/workitems/')) stop.abort();
+    return answer(url);
+  });
+  await new Feed({ queue, repos: () => ['site'], load: () => config, added: () => {}, stop: stop.signal }).check();
+  assert.deepEqual(ids(), []);
+  assert.equal(urls.filter((url) => url.includes('/workitems/')).length, 1);
+});
+
 test('an item that is added by hand while it is read is not taken twice', async () => {
   const { feed, queue, ids } = setUp([7]);
   const answer = globalThis.fetch;
