@@ -1,4 +1,5 @@
 import { callAzure, isAzureHost } from './azure-devops.ts';
+import type { CodeHost, Feedback } from './code-host.ts';
 
 export interface AzureRepo {
   /** The project's address, such as `https://dev.azure.com/acme/Site`. */
@@ -6,16 +7,25 @@ export interface AzureRepo {
   name: string;
 }
 
-export interface PullRequest {
-  branch: string;
-  baseBranch: string;
-  title: string;
-  description: string;
-  draft: boolean;
-  workItem?: string;
+interface Thread {
+  id: number;
+  isDeleted?: boolean;
+  status?: string;
+  threadContext?: { filePath?: string; rightFileStart?: { line: number } } | null;
+  comments: { id: number; content?: string; commentType: string; isDeleted?: boolean; publishedDate: string; author: { uniqueName?: string } }[];
+}
+
+interface TimelineRecord {
+  type: string;
+  name: string;
+  result?: string;
+  issues?: { type: string; message: string }[];
+  log?: { id: number };
 }
 
 const MAX_DESCRIPTION = 4000;
+const LOG_LINES = 60;
+const STATES = { active: 'open', completed: 'merged', abandoned: 'closed' } as const;
 
 /** Reads the repository out of its clone address. Undefined when it is not in Azure Repos. */
 export function parseAzureRepo(cloneUrl: string): AzureRepo | undefined {
@@ -29,22 +39,75 @@ export function parseAzureRepo(cloneUrl: string): AzureRepo | undefined {
   return { projectUrl: origin + parent + (short ? `/${name}` : ''), name: decodeURIComponent(name) };
 }
 
-/** Opens a pull request, or finds the one that is already open for the branch. Returns its address. */
-export async function openPullRequest(repo: AzureRepo, request: PullRequest, token: string): Promise<string> {
-  const name = encodeURIComponent(repo.name);
-  const api = `${repo.projectUrl}/_apis/git/repositories/${name}/pullrequests`;
-  const source = `refs/heads/${request.branch}`;
-  const search = new URLSearchParams({
-    'searchCriteria.sourceRefName': source, 'searchCriteria.status': 'active', 'api-version': '7.1',
-  });
-  const open = await callAzure<{ value: { pullRequestId: number }[] }>(`${api}?${search}`, token);
-  const found = open.value[0] ?? await callAzure<{ pullRequestId: number }>(`${api}?api-version=7.1`, token, {
-    sourceRefName: source,
-    targetRefName: `refs/heads/${request.baseBranch}`,
-    title: request.title,
-    description: request.description.slice(0, MAX_DESCRIPTION),
-    isDraft: request.draft,
-    workItemRefs: request.workItem ? [{ id: request.workItem }] : [],
-  });
-  return `${repo.projectUrl}/_git/${name}/pullrequest/${found.pullRequestId}`;
+export function azureRepos({ projectUrl, name }: AzureRepo, token: string): CodeHost {
+  const repo = encodeURIComponent(name);
+  const api = `${projectUrl}/_apis/git/repositories/${repo}/pullrequests`;
+
+  async function comments(id: number): Promise<Feedback[]> {
+    const { value } = await callAzure<{ value: Thread[] }>(`${api}/${id}/threads?api-version=7.1`, token);
+    const open = value.filter((thread) => !thread.isDeleted && ['active', 'pending'].includes(thread.status ?? ''));
+    return open.flatMap((thread) => {
+      const { filePath, rightFileStart } = thread.threadContext ?? {};
+      const place = filePath ? `${filePath}${rightFileStart ? `:${rightFileStart.line}` : ''}\n` : '';
+      return thread.comments
+        .filter((comment) => comment.commentType === 'text' && !comment.isDeleted && comment.content)
+        .map((comment) => ({
+          key: `comment ${thread.id}.${comment.id}`,
+          text: place + comment.content,
+          by: comment.author.uniqueName ?? '',
+          at: comment.publishedDate,
+        }));
+    });
+  }
+
+  /** The newest build of each pipeline for the pull request, when it failed. */
+  async function failedBuilds(id: number, seen: string[]): Promise<Feedback[]> {
+    const search = new URLSearchParams({
+      branchName: `refs/pull/${id}/merge`, statusFilter: 'completed', maxBuildsPerDefinition: '1', 'api-version': '7.1',
+    });
+    const builds = `${projectUrl}/_apis/build/builds`;
+    const { value } = await callAzure<{ value: { id: number; result: string; definition: { name: string } }[] }>(`${builds}?${search}`, token);
+    const failed = value.filter((build) => build.result === 'failed' && !seen.includes(`build ${build.id}`));
+    return Promise.all(failed.map(async (build) => {
+      const timeline = await callAzure<{ records: TimelineRecord[] }>(`${builds}/${build.id}/timeline?api-version=7.1`, token);
+      const tasks = timeline.records.filter((record) => record.type === 'Task' && record.result === 'failed');
+      const parts = await Promise.all(tasks.map(async (task) => {
+        const errors = (task.issues ?? []).filter((issue) => issue.type === 'error').map((issue) => issue.message);
+        const log = task.log && await callAzure<{ value: string[] }>(`${builds}/${build.id}/logs/${task.log.id}?api-version=7.1`, token);
+        return [`Step "${task.name}" failed`, ...errors, '', ...(log?.value ?? []).slice(-LOG_LINES)].join('\n');
+      }));
+      return { key: `build ${build.id}`, text: [`Build of the pipeline "${build.definition.name}"`, ...parts].join('\n\n') };
+    }));
+  }
+
+  return {
+    async open(request) {
+      const source = `refs/heads/${request.branch}`;
+      const search = new URLSearchParams({
+        'searchCriteria.sourceRefName': source, 'searchCriteria.status': 'active', 'api-version': '7.1',
+      });
+      const open = await callAzure<{ value: { pullRequestId: number }[] }>(`${api}?${search}`, token);
+      const { pullRequestId: id } = open.value[0] ?? await callAzure<{ pullRequestId: number }>(`${api}?api-version=7.1`, token, {
+        sourceRefName: source,
+        targetRefName: `refs/heads/${request.baseBranch}`,
+        title: request.title,
+        description: request.description.slice(0, MAX_DESCRIPTION),
+        isDraft: request.draft,
+        workItemRefs: request.workItem ? [{ id: request.workItem }] : [],
+      });
+      return { id, url: `${projectUrl}/_git/${repo}/pullrequest/${id}` };
+    },
+    async comment(id, content) {
+      // Closed, so it neither blocks a policy on open comments nor counts as feedback.
+      await callAzure(`${api}/${id}/threads?api-version=7.1`, token, { comments: [{ content, commentType: 'text' }], status: 'closed' });
+    },
+    async state(id) {
+      const { status } = await callAzure<{ status: keyof typeof STATES }>(`${api}/${id}?api-version=7.1`, token);
+      return STATES[status];
+    },
+    async feedback(id, seen) {
+      const found = await Promise.all([failedBuilds(id, seen), comments(id)]);
+      return found.flat().filter(({ key }) => !seen.includes(key));
+    },
+  };
 }

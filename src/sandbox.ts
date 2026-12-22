@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { dirname, posix } from 'node:path';
+import { basename, dirname, posix } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config, FileCopy, Service } from './config.ts';
 import { exec, tryExec, type ExecOptions, type ExecResult } from './exec.ts';
@@ -105,10 +105,13 @@ export class Sandbox {
 
   async copyToAgent(files: FileCopy[]): Promise<void> {
     const agent = this.container('agent');
-    await this.copyFiles(agent, files, '/work');
-    // `docker cp` keeps this computer's owner, whom the agent user cannot write as.
-    for (const { to } of files) {
-      await this.docker('exec', '--user', 'root', agent, 'chown', '-Rh', 'agent:agent', '--', posix.resolve('/work', to));
+    for (const file of files) {
+      let to = posix.resolve('/work', file.to);
+      // Only what is copied gets a new owner, not the folder that it lands in.
+      if ((await this.agent(['test', '-d', to])).code === 0) to = posix.join(to, basename(file.from));
+      await this.copyFiles(agent, [{ from: file.from, to }], '/work');
+      // `docker cp` keeps this computer's owner, whom the agent user cannot write as.
+      await this.docker('exec', '--user', 'root', agent, 'chown', '-Rh', 'agent:agent', '--', to);
     }
   }
 

@@ -10,6 +10,6 @@ In scope:
 - the Azure DevOps token inside a container, or any secret in a log, a run folder or the site
 - code from the repository or the agent that runs on the computer itself
 - opening or changing anything on the site without the access key
-- a push that changes an existing branch
+- a push that changes a branch the factory did not make, or that drops commits from one
 
 What a run can reach on purpose is in `README.md`, *What a run can reach*. Fixes go to `main`; older versions get none.

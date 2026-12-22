@@ -3,6 +3,21 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- A failed build or an unresolved comment by one of `people` sends a pull request back to crew, at most `limits.rounds` times. New commits go on top of the branch, and a comment says what happened.
+- The site shows whether a pull request was merged or closed.
+
+### Changed
+
+- `FACTORY_ADO_TOKEN` needs read access to builds.
+
+### Fixed
+
+- A file for a folder outside the repository no longer makes crew the owner of all of that folder.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

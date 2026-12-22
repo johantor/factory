@@ -8,7 +8,7 @@ const BOARDS = `${MINIMAL}azureBoards: { organization: "https://dev.azure.com/ac
 test('fills in the defaults', () => {
   const config = parseConfig(MINIMAL, '/repos/site');
   assert.equal(config.dockerfile, '/repos/site/Dockerfile');
-  assert.deepEqual(config.limits, { minutes: 120, memory: '8g', usd: 10 });
+  assert.deepEqual(config.limits, { minutes: 120, memory: '8g', usd: 10, rounds: 3 });
   assert.deepEqual(config.services, []);
   assert.equal(config.claudeLogin, 'subscription');
 });
@@ -32,6 +32,7 @@ const refused: [name: string, yaml: string, message: RegExp][] = [
   ['a feed without a tracker', `${MINIMAL}people: [a@b.c]\nfeed: { query: 11111111-2222-3333-4444-555555555555 }`, /needs azureBoards/],
   ['an unknown login', `${MINIMAL}claudeLogin: api`, /subscription or api-key/],
   ['a limit of zero', `${MINIMAL}limits: { usd: 0 }`, /above 0/],
+  ['half a round', `${MINIMAL}limits: { rounds: 1.5 }`, /whole number/],
   ['a page without a slash', `${MINIMAL}pages: [news]`, /must start with \//],
   ['a tracker over http', `${MINIMAL}azureBoards: { organization: "http://dev.azure.com/x", project: P }`, /https URL/],
   ['a missing repo', 'baseBranch: main', /repo: expected text/],

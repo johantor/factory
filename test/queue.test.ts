@@ -162,6 +162,31 @@ test('an answer puts a blocked item first in line, with every answer so far', as
   });
 });
 
+test('a round goes on from the last run, first in line, and a failed one keeps its pull request', () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const { id } = queue.add(task('A'));
+  const { runId } = queue.take()!;
+  queue.finish(id, { ...result('go'), branch: 'feat/a' }, { pause: false });
+  queue.setDelivery(id, { state: 'opened', url: 'https://x', pullRequest: { id: 7, branch: 'factory/a' } });
+  queue.add(task('B'));
+  queue.startRound(id, [{ key: 'build 1', text: 'Tests failed' }]);
+  assert.deepEqual(titles(new Queue(file)), ['A queued', 'B queued']);
+  const { continues, pullRequest } = new Queue(file).get(id);
+  assert.deepEqual(continues, { runId, branch: 'feat/a', answers: [], feedback: ['Tests failed'] });
+  assert.deepEqual(pullRequest, { id: 7, branch: 'factory/a', url: 'https://x', state: 'open', rounds: 1, seen: ['build 1'] });
+
+  queue.take();
+  queue.finish(id, result('failed'), { pause: false });
+  const again = queue.retry(id);
+  assert.deepEqual(again.pullRequest, pullRequest);
+  assert.deepEqual(again.continues, continues);
+  assert.notEqual(again.pullRequest, queue.get(id).pullRequest);
+
+  queue.setDelivery(id, { state: 'opened', url: 'https://x' });
+  assert.equal(queue.retry(id).pullRequest, undefined, 'a delivered item starts afresh');
+});
+
 test('a held result is approved by a person, one try at a time', async () => {
   const queue = new Queue(newFile());
   const { id } = queue.add(task('A'));

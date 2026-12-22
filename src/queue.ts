@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
-import type { Delivery } from './deliver.ts';
+import type { Feedback, PullRequestState } from './code-host.ts';
+import type { Delivery, OpenedPullRequest } from './deliver.ts';
 import type { Answer, RunResult } from './run.ts';
 
 export interface Item {
@@ -20,11 +21,23 @@ export interface Item {
   interruptions: number;
   result?: RunResult;
   delivery?: Delivery;
-  /** Set when a person answered a question: the run to continue, and every answer so far. */
-  continues?: { runId: string; branch?: string; answers: Answer[] };
+  pullRequest?: PullRequest;
+  /** The run to go on from, with the answers to its questions or the feedback on its pull request. */
+  continues?: { runId: string; branch?: string; answers: Answer[]; feedback?: string[] };
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed'>;
+export interface PullRequest extends OpenedPullRequest {
+  url: string;
+  state: PullRequestState;
+  /** How often feedback sent it back to crew. */
+  rounds: number;
+  /** Keys of the feedback that crew got. */
+  seen: string[];
+  /** Why new feedback does not start another round. */
+  note?: string;
+}
+
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'continues' | 'fed' | 'pullRequest'>;
 
 interface State {
   paused: boolean;
@@ -85,8 +98,7 @@ export class Queue {
       interruptions: 0,
     };
     this.state.items.push(item);
-    // Also for an item added by hand: the query may find it as well.
-    if (item.workItem) (this.state.fed[item.repo] ??= []).push(item.workItem);
+    this.markFed(item);
     this.save();
     return item;
   }
@@ -140,9 +152,11 @@ export class Queue {
 
   /** Queues a finished item's brief again and keeps the finished one as history. */
   retry(id: string): Item {
-    const { repo, workItem, brief, continues, status } = this.get(id);
+    const { repo, workItem, brief, continues, pullRequest, status, delivery } = this.get(id);
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    return this.add({ repo, workItem, brief, continues });
+    // An unfinished round is tried again on its pull request. A delivered item starts afresh.
+    if (pullRequest && delivery?.state === 'opened') return this.add({ repo, workItem, brief });
+    return this.add(structuredClone({ repo, workItem, brief, continues, pullRequest }));
   }
 
   /** Queues a blocked item again, first in line, to go on from where it stopped. */
@@ -151,11 +165,38 @@ export class Queue {
     const { runId, result, continues } = item;
     if (item.status !== 'finished' || result?.outcome !== 'blocked' || !runId) throw new QueueError('This item has no open question');
     if (item.delivery?.state === 'sending') throw new QueueError('Wait until the question is on the work item');
-    item.continues = {
+    this.goOn(item, {
       runId,
       branch: result.branch,
       answers: [...(continues?.answers ?? []), { question: result.reason, answer }],
-    };
+      feedback: continues?.feedback,
+    });
+  }
+
+  /** Queues a delivered item again, first in line, to work through feedback on its pull request. */
+  startRound(id: string, feedback: Feedback[]): void {
+    const item = this.get(id);
+    const { runId, result, pullRequest } = item;
+    if (!pullRequest || !runId) throw new QueueError('This item has no pull request');
+    pullRequest.rounds += 1;
+    pullRequest.seen.push(...feedback.map(({ key }) => key));
+    this.goOn(item, { runId, branch: result?.branch, answers: [], feedback: feedback.map(({ text }) => text) });
+  }
+
+  updatePullRequest(id: string, change: Partial<Pick<PullRequest, 'state' | 'note'>>): void {
+    Object.assign(this.get(id).pullRequest!, change);
+    this.save();
+  }
+
+  /** Also for an item added by hand: the query may find it as well. */
+  private markFed({ repo, workItem }: Item): void {
+    const fed = (this.state.fed[repo] ??= []);
+    if (workItem && !fed.includes(workItem)) fed.push(workItem);
+  }
+
+  private goOn(item: Item, continues: Item['continues']): void {
+    this.markFed(item);
+    item.continues = continues;
     item.status = 'queued';
     item.result = undefined;
     item.delivery = undefined;
@@ -168,7 +209,9 @@ export class Queue {
   }
 
   setDelivery(id: string, delivery: Delivery | undefined): void {
-    this.get(id).delivery = delivery;
+    const item = this.get(id);
+    item.delivery = delivery;
+    if (delivery?.pullRequest) item.pullRequest = { ...delivery.pullRequest, url: delivery.url!, state: 'open', rounds: 0, seen: [] };
     this.save();
   }
 

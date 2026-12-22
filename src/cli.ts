@@ -91,12 +91,12 @@ const runItem: RunItem = (item, signal) => {
   checkLogin(config);
   console.log(`Running "${item.title}" in ${runDir(item.runId!)}`);
   const continues = item.continues && { ...item.continues, fromRunDir: runDir(item.continues.runId) };
-  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, log: () => {}, signal });
+  return run({ id: item.runId!, config, brief: item.brief, runDir: runDir(item.runId!), continues, pullRequestBranch: item.pullRequest?.branch, log: () => {}, signal });
 };
 
 const deliverItem: DeliverItem = async (item, result, approved) => {
-  const { repo, runId, title, workItem } = item;
-  return deliver({ config: loadConfig(join(REPOS, repo)), result, runDir: runDir(runId!), title, workItem, approved });
+  const { repo, runId, title, workItem, pullRequest } = item;
+  return deliver({ config: loadConfig(join(REPOS, repo)), result, runDir: runDir(runId!), title, workItem, pullRequest, approved });
 };
 
 function lanAddresses(): string[] {

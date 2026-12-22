@@ -36,6 +36,11 @@ case "$prompt" in
   *scenario:no-commits*) git branch "$branch" ;;
   *scenario:early-question*) git checkout -q -b "$branch"; outcome=blocked ;;
   *scenario:blocked*) outcome=blocked; branch= ;;
+  *scenario:round*'<feedback>'*)
+    # A person pushed `by-hand` to the pull request after the run that this one continues.
+    [ -f by-hand ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
+    git checkout -q feat/date
+    [[ "$prompt" == *'Nothing to do'* ]] || { echo blue >>server.mjs && git commit -qam "feat: blue"; } ;;
   *'<answer>'*)
     [ "$(git branch --show-current)" = "$branch" ] && [ -f .crew/plans/plan-date.md ] && found+=(continued)
     echo blue >>server.mjs && git commit -qam "feat: blue" ;;

@@ -81,6 +81,7 @@ function runningCard(item) {
   return el('article', {},
     el('h3', { textContent: item.title }),
     meta(item, last),
+    pullRequest(item),
     steps(item),
     fold(item, 'What crew is doing', item.progress?.activity.join('\n\n')),
     fold(item, 'Task', item.brief),
@@ -100,7 +101,7 @@ function queuedCard(item, index, all) {
   }));
   return el('li', {}, el('article', {},
     el('h3', { textContent: item.title }),
-    meta(item, item.fed && 'from the query', item.continues && 'continues after your answer', item.interruptions && `cut off ${item.interruptions}×, starts over`),
+    meta(item, item.fed && 'from the query', item.continues && (item.continues.answers.length ? 'continues after your answer' : 'works through feedback on its pull request'), item.interruptions && `cut off ${item.interruptions}×, starts over`),
     el('div', { className: 'actions' }, up, down, edit,
       button('Remove', item, () => api('DELETE', `/api/items/${item.id}`)))));
 }
@@ -115,12 +116,20 @@ function answerButton(item) {
   return element;
 }
 
+const PULL_REQUEST = { open: 'Pull request', merged: 'Merged pull request', closed: 'Closed pull request' };
+
+function pullRequest({ pullRequest: request, delivery: sent }) {
+  if (!request) return undefined;
+  const label = sent?.draft && request.state === 'open' ? 'Draft pull request' : PULL_REQUEST[request.state];
+  const link = el('a', { href: request.url, target: '_blank', rel: 'noreferrer', textContent: label });
+  const more = [request.rounds && `back to crew ${request.rounds}×`, request.note].filter(Boolean).join('. ');
+  return el('p', { className: 'reason' }, link, more && ` ${more}`);
+}
+
 function delivery({ delivery: sent }) {
-  if (!sent) return undefined;
+  if (!sent || sent.state === 'opened') return undefined;
   if (sent.state === 'sending') return el('p', { className: 'reason', textContent: 'Sending…' });
-  if (sent.state !== 'opened') return el('p', { className: `reason ${sent.state}`, textContent: sent.message });
-  const link = el('a', { href: sent.url, target: '_blank', rel: 'noreferrer', textContent: sent.draft ? 'Draft pull request' : 'Pull request' });
-  return el('p', { className: 'reason' }, link);
+  return el('p', { className: `reason ${sent.state}`, textContent: sent.message });
 }
 
 function finishedCard(item) {
@@ -133,6 +142,7 @@ function finishedCard(item) {
     meta(item, new Date(item.finishedAt).toLocaleString(), `${result.minutes} min`, cost),
     el('p', { className: 'reason' },
       el('span', { className: `outcome ${result.outcome}`, textContent: `${OUTCOME[result.outcome]}. ` }), result.reason),
+    pullRequest(item),
     delivery(item),
     fold(item, `Blocking (${result.blocking.length})`, result.blocking.join('\n')),
     fold(item, `Checks that did not run (${result.skippedChecks.length})`, result.skippedChecks.join('\n')),
@@ -149,7 +159,7 @@ function finishedCard(item) {
 
 function feedLine({ repo, checkedAt, problem }) {
   const time = new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return el('p', { className: `reason${problem ? ' held' : ''}`, textContent: `${repo}: query checked at ${time}. ${problem ?? ''}` });
+  return el('p', { className: `reason${problem ? ' held' : ''}`, textContent: `${repo}: checked at ${time}. ${problem ?? ''}` });
 }
 
 function draw(state) {

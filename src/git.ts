@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { basicAuth, isAzureHost } from './azure-devops.ts';
-import { exec } from './exec.ts';
+import { exec, tryExec } from './exec.ts';
 
+/** What the run starts from: the base branch, or the pull request's branch in a later round. */
+const START = 'refs/factory/start';
 const RESULT = 'refs/factory/result';
 
 /**
@@ -16,34 +18,40 @@ export class SourceRepo {
     this.dir = join(runDir, 'source.git');
   }
 
-  static async clone(url: string, branch: string, runDir: string): Promise<SourceRepo> {
+  static async clone(url: string, branch: string, runDir: string, pullRequestBranch?: string): Promise<SourceRepo> {
     const repo = new SourceRepo(runDir);
     await exec('git', ['clone', '--quiet', '--bare', '--single-branch', '--branch', branch, '--', url, repo.dir], {
       env: remoteEnv(url),
     });
+    if (pullRequestBranch) {
+      const fetch = ['-C', repo.dir, 'fetch', '--quiet', '--no-tags', '--', url, `refs/heads/${pullRequestBranch}:${START}`];
+      await exec('git', fetch, { env: remoteEnv(url) });
+    } else {
+      await repo.git('update-ref', START, `refs/heads/${branch}`);
+    }
     return repo;
   }
 
   async createBundle(file: string, branch: string): Promise<void> {
-    await this.git('bundle', 'create', '--quiet', file, `refs/heads/${branch}`);
+    await this.git('bundle', 'create', '--quiet', file, `refs/heads/${branch}`, START);
   }
 
-  head(branch: string): Promise<string> {
-    return this.git('rev-parse', '--verify', `refs/heads/${branch}`);
+  start(): Promise<string> {
+    return this.git('rev-parse', '--verify', START);
   }
 
-  /** Reads the agent's commits as data and returns those that `base` does not have. */
-  async importBundle(file: string, base: string): Promise<{ commits: string[]; stat: string }> {
+  /** Reads the agent's commits as data and returns the new ones. */
+  async importBundle(file: string): Promise<{ commits: string[]; stat: string }> {
     await this.git('-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', file, `+${RESULT}:${RESULT}`);
-    // Fails when the histories are unrelated. `base` can be ahead: a continued run keeps its old start.
-    await this.git('merge-base', base, RESULT);
-    const log = await this.git('log', '--format=%h %s', `${base}..${RESULT}`);
-    const stat = await this.git('diff', '--no-ext-diff', '--no-textconv', '--stat', `${base}...${RESULT}`);
+    // Fails when the histories are unrelated. The start can be ahead: a continued run keeps its old one.
+    await this.git('merge-base', START, RESULT);
+    const log = await this.git('log', '--format=%h %s', `${START}..${RESULT}`);
+    const stat = await this.git('diff', '--no-ext-diff', '--no-textconv', '--stat', `${START}...${RESULT}`);
     return { commits: log ? log.split('\n') : [], stat };
   }
 
-  async changedFiles(base: string): Promise<string[]> {
-    const names = await this.git('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', `${base}...${RESULT}`);
+  async changedFiles(): Promise<string[]> {
+    const names = await this.git('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', `${START}...${RESULT}`);
     return names.split('\0').filter(Boolean);
   }
 
@@ -65,6 +73,17 @@ export class SourceRepo {
       return name;
     }
     throw new Error(`The branches ${branch} and ${branch}-${suffix} already exist with other commits`);
+  }
+
+  /** Adds the result to the branch of an open pull request. Git refuses when that would drop commits. */
+  async update(url: string, branch: string): Promise<void> {
+    const push = ['-C', this.dir, 'push', '--quiet', '--', url, `${RESULT}:refs/heads/${branch}`];
+    const result = await tryExec('git', push, { env: remoteEnv(url) });
+    if (result.code === 0) return;
+    if (/\(fetch first\)|\(non-fast-forward\)/.test(result.stderr)) {
+      throw new Error(`${branch} has commits that this run did not start from, so its own commits stay in the run folder`);
+    }
+    throw new Error(`The push to ${branch} failed\n${result.stderr.trim()}`);
   }
 
   private async git(...args: string[]): Promise<string> {

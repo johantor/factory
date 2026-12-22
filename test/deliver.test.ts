@@ -5,16 +5,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, mock, test } from 'node:test';
 import { azureBoards } from '../src/azure-boards.ts';
-import { parseAzureRepo } from '../src/azure-repos.ts';
+import { azureRepos, parseAzureRepo } from '../src/azure-repos.ts';
 import { parseConfig } from '../src/config.ts';
-import { deliver, type Delivery } from '../src/deliver.ts';
+import { deliver, type DeliverInput, type Delivery } from '../src/deliver.ts';
 import { SourceRepo } from '../src/git.ts';
 import type { RunResult } from '../src/run.ts';
 
 process.env.FACTORY_ADO_TOKEN = 'secret';
 afterEach(() => mock.restoreAll());
 
-const target = { projectUrl: 'https://dev.azure.com/acme/Site', name: 'Web' };
+const host = azureRepos({ projectUrl: 'https://dev.azure.com/acme/Site', name: 'Web' }, 'secret');
 const commit = ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm'];
 
 /** A remote with one commit, and a finished run that changed `file` on top of it. */
@@ -35,21 +35,23 @@ async function finishedRun(file = 'page.cshtml', changes: Partial<RunResult> = {
   git('bundle', 'create', '-q', join(runDir, 'result.bundle'), 'refs/factory/result', '^main~1');
 
   const source = await SourceRepo.clone(remote, 'main', runDir);
-  const imported = await source.importBundle(join(runDir, 'result.bundle'), await source.head('main'));
+  const imported = await source.importBundle(join(runDir, 'result.bundle'));
   const result: RunResult = {
     outcome: 'go', reason: 'Done', branch: 'feat/date', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 1,
     ...imported, ...changes,
   };
   const config = parseConfig(`repo: ${remote}\nbaseBranch: main\n`, dir);
-  const send = (approved = false) => deliver({ config, result, runDir, title: 'Date', workItem: '42', approved }, target);
+  const send = (approved = false, pullRequest?: DeliverInput['pullRequest']) =>
+    deliver({ config, result, runDir, title: 'Date', workItem: '42', pullRequest, approved }, host);
   const branches = () => execFileSync('git', ['-C', remote, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).trim().split('\n');
   return { send, branches, remote, git };
 }
 
 /** Stands in for Azure DevOps and records what is created. */
-function azure(open: number[] = []) {
+function azure(open: number[] = [], status = 'active') {
   const created: Record<string, unknown>[] = [];
-  mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
+  mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (/pullrequests\/\d+\?/.test(url)) return Response.json({ status });
     if (init.method === 'GET') return Response.json({ value: open.map((pullRequestId) => ({ pullRequestId })) });
     created.push(JSON.parse(init.body as string));
     return Response.json({ pullRequestId: 7 }, { status: 201 });
@@ -63,7 +65,10 @@ test('go: pushes the branch and opens a pull request linked to the work item', a
   const run = await finishedRun();
   const created = azure();
   const delivery = await run.send();
-  assert.deepEqual(delivery, { state: 'opened', draft: false, url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7' });
+  assert.deepEqual(delivery, {
+    state: 'opened', draft: false, url: 'https://dev.azure.com/acme/Site/_git/Web/pullrequest/7',
+    pullRequest: { id: 7, branch: 'factory/feat/date' },
+  });
   assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
   assert.equal(created[0]!.sourceRefName, 'refs/heads/factory/feat/date');
   assert.equal(created[0]!.targetRefName, 'refs/heads/main');
@@ -108,7 +113,7 @@ test('a branch name that is taken gets a suffix, and the taken branch stays as i
 
 test('the token and the time limit reach git by its environment only', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-'));
-  writeFileSync(join(dir, 'git'), `#!/bin/sh\necho "$@" > ${dir}/args\nenv > ${dir}/env\n`, { mode: 0o755 });
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\n[ "$1" = clone ] || exit 0\necho "$@" > ${dir}/args\nenv > ${dir}/env\n`, { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = `${dir}:${path}`;
   try {
@@ -139,6 +144,41 @@ test('a second try after a failure reuses the branch and an open pull request', 
   assert.match((await run.send(true))!.url!, /pullrequest\/9$/);
   assert.deepEqual(created, []);
   assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
+});
+
+const pullRequest = { id: 7, branch: 'factory/feat/date', url: 'https://x' };
+
+test('a later round adds its commits to the pull request, and says what it did', async () => {
+  const run = await finishedRun();
+  run.git('push', '-q', run.remote, 'main~1:refs/heads/factory/feat/date');
+  const created = azure();
+  assert.deepEqual(await run.send(false, pullRequest), { state: 'opened', url: 'https://x' });
+  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date').split('\t')[0], run.git('rev-parse', 'main'));
+  assert.deepEqual(run.branches(), ['factory/feat/date', 'main']);
+  assert.equal(created.length, 1);
+  assert.equal(created[0]!.status, 'closed');
+  assert.match(JSON.stringify(created[0]!.comments), /Go: Done/);
+});
+
+test('a later round never replaces what a person pushed', async () => {
+  const run = await finishedRun();
+  run.git('checkout', '-q', '-b', 'theirs', 'main~1');
+  run.git(...commit, 'fix: by hand', '--allow-empty');
+  run.git('push', '-q', run.remote, 'theirs:refs/heads/factory/feat/date');
+  const created = azure();
+  await assert.rejects(run.send(false, pullRequest), /has commits that this run did not start from/);
+  assert.equal(run.git('ls-remote', run.remote, 'refs/heads/factory/feat/date').split('\t')[0], run.git('rev-parse', 'theirs'));
+  assert.deepEqual(created, []);
+});
+
+test('nothing is pushed to a pull request that is no longer open', async () => {
+  const run = await finishedRun();
+  const created = azure([], 'completed');
+  const delivery = await run.send(false, pullRequest);
+  assert.equal(delivery?.state, 'local');
+  assert.match(delivery!.message!, /is merged/);
+  assert.deepEqual(run.branches(), ['main']);
+  assert.deepEqual(created, []);
 });
 
 test('reads the repository from each form of clone address', () => {
