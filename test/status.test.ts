@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ago, needOf } from '../src/site/status.js';
 
 const finished = (outcome: string, more: object = {}) => ({
-  repo: 'site', brief: 'A', status: 'finished', addedAt: '2026-01-01T10:00:00Z', finishedAt: '2026-01-01T11:00:00Z',
+  id: 'a', status: 'finished',
   result: { outcome, reason: 'Because' }, ...more,
 });
 const need = (item: object, ...others: object[]) => needOf(item, [item, ...others]);
@@ -35,10 +35,9 @@ test('a run that a person stopped asks nothing, with the reason that run.ts give
 });
 
 test('a failed run that was queued again asks nothing, but a result that waits for approval still does', () => {
-  const again = { repo: 'site', brief: 'A', status: 'queued', addedAt: '2026-01-01T12:00:00Z' };
+  const again = { id: 'b', status: 'queued', retryOf: 'a' };
   assert.equal(need(finished('failed'), again), undefined);
-  assert.equal(need(finished('failed'), { ...again, repo: 'api' }), 'failed');
-  assert.equal(need(finished('failed'), { ...again, addedAt: '2026-01-01T09:00:00Z' }), 'failed');
+  assert.equal(need(finished('failed'), { ...again, retryOf: 'c' }), 'failed');
   assert.equal(need(finished('go', { delivery: { state: 'held' } }), again), 'approval');
 });
 

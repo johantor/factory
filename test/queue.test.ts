@@ -192,6 +192,7 @@ test('a round goes on from the last run, first in line, and a failed one keeps i
     change();
     const fresh = queue.retry(id);
     assert.notEqual(fresh.id, id);
+    assert.equal(fresh.retryOf, id);
     assert.equal(fresh.pullRequest, undefined);
     queue.remove(fresh.id);
     if (queue.get(id).pullRequest!.state === 'open') queue.startRound(id, []);

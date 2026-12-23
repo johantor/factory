@@ -11,7 +11,10 @@ const $ = (id) => document.getElementById(id);
 const form = $('add').elements;
 /** Items whose details are open. By item, since a card moves to another column. */
 const opened = new Set();
-let items = [];
+/** The same for the folds inside them. */
+const openFolds = new Set();
+/** What the page shows now. */
+let last;
 let drawn = '';
 let asked = 0;
 let answered = 0;
@@ -66,8 +69,8 @@ async function act(control, work) {
   if (control.getAttribute('aria-busy') === 'true') return;
   control.setAttribute('aria-busy', 'true');
   // The page behind an open dialog is out of reach, its messages too.
-  const inDialog = control.closest('dialog')?.querySelector('.problem');
-  const show = (message = '') => (inDialog ? (inDialog.textContent = message) : showProblem(message));
+  const dialog = control.closest('dialog');
+  const show = (message = '') => (dialog?.open ? (dialog.querySelector('.problem').textContent = message) : showProblem(message));
   try {
     await work();
     show();
@@ -89,13 +92,15 @@ function button(action, iconName, label, item, { style = '', iconOnly = false, o
   }, icon(iconName), !iconOnly && label);
 }
 
-function fold(title, ...content) {
-  return el('details', { 'data-key': title }, el('summary', {}, title), ...content);
+/** The count stays out of the key: it changes while the fold is open. */
+function fold(item, title, count, ...content) {
+  return el('details', { 'data-key': title, open: openFolds.has(`${item.id} ${title}`) && '' },
+    el('summary', {}, count === undefined ? title : `${title} (${count})`), ...content);
 }
 
-function text(title, value) {
+function text(item, title, value, count) {
   // Focusable, so that the keyboard can scroll it.
-  return value && fold(title, el('pre', { tabindex: 0 }, value));
+  return value && fold(item, title, count, el('pre', { tabindex: 0 }, value));
 }
 
 /** The button for the details, and the details while they are open. */
@@ -150,7 +155,7 @@ function progress(item) {
 
 function stepList(item) {
   const all = steps(item);
-  return all.length > 0 && fold(`Steps (${all.length})`, el('ol', { class: 'steps' },
+  return all.length > 0 && fold(item, 'Steps', all.length, el('ol', { class: 'steps' },
     ...all.map((step) => el('li', {}, el('span', {}, step.id), el('span', { class: `status ${statusOf(step)}`, 'data-key': 'status' }, STATUS[statusOf(step)])))));
 }
 
@@ -174,9 +179,9 @@ function runningCard(item) {
   const last = activity.at(-1);
   const [toggle, panel] = more(item,
     stepList(item),
-    text('What crew is doing', activity.join('\n\n')),
-    text('Task', item.brief),
-    text('Plan', item.plan));
+    text(item, 'What crew is doing', activity.join('\n\n')),
+    text(item, 'Task', item.brief),
+    text(item, 'Plan', item.plan));
   return card(item, 'working', {
     label: log.at(-1)?.slice(9) ?? 'Starting',
     body: [
@@ -252,13 +257,13 @@ function finishedCard(item, need) {
   const [toggle, panel] = more(item,
     el('p', { class: 'facts', 'data-key': 'when' }, `Finished ${new Date(item.finishedAt).toLocaleString()}`),
     isClosed && !need && proof(item),
-    !showsBlocking && result.blocking.length > 0 && fold(`Blocking (${result.blocking.length})`, problemList(result.blocking)),
-    result.skippedChecks.length > 0 && fold(`Checks that did not run (${result.skippedChecks.length})`, problemList(result.skippedChecks)),
-    result.commits.length > 0 && text(`Commits (${result.commits.length})`, commits),
-    text('Network requests that did not get out', result.refusedRequests.join('\n')),
-    text('Log', [...item.progress.log, '', `Folder: ${item.runDir}`].join('\n').trim()),
-    text('Task', item.brief),
-    text('Plan', item.plan));
+    !showsBlocking && result.blocking.length > 0 && fold(item, 'Blocking', result.blocking.length, problemList(result.blocking)),
+    result.skippedChecks.length > 0 && fold(item, 'Checks that did not run', result.skippedChecks.length, problemList(result.skippedChecks)),
+    result.commits.length > 0 && text(item, 'Commits', commits, result.commits.length),
+    text(item, 'Network requests that did not get out', result.refusedRequests.join('\n')),
+    text(item, 'Log', [...item.progress.log, '', `Folder: ${item.runDir}`].join('\n').trim()),
+    text(item, 'Task', item.brief),
+    text(item, 'Plan', item.plan));
 
   return card(item, state, {
     label, badge: label !== outcome && need !== 'question' && outcome, time: ago(item.finishedAt),
@@ -314,7 +319,7 @@ function draw(state) {
     !state.repos.length && notice('no-repos', 'No repositories yet', 'Run factory init with the address of a repository, on the computer that runs the factory.'),
     state.paused && notice('paused', 'The queue is paused', 'No new run starts. A failed run pauses the queue too, so look at that one before you resume.', button('resume', 'resume', 'Resume the queue', undefined, { style: 'filled' })),
   ].filter(Boolean);
-  items = state.items;
+  last = state;
 
   keepFocus(() => {
     fill('needs', [...notices, ...waiting.map((item) => finishedCard(item, needs.get(item)))], 'Nothing needs you.', 'check');
@@ -410,13 +415,19 @@ document.addEventListener('click', (event) => {
   const control = event.target.closest('button[data-action]');
   if (!control || control.getAttribute('aria-disabled') === 'true') return;
   const { action } = control.dataset;
-  const item = items.find(({ id }) => id === control.closest('.card')?.dataset.id);
+  const item = last?.items.find(({ id }) => id === control.closest('.card')?.dataset.id);
   if (action === 'more') {
     if (!opened.delete(item.id)) opened.add(item.id);
-    refresh();
+    draw(last); // Not a refresh: this also works while the factory does not answer.
   } else if (DIALOGS[action]) DIALOGS[action](item);
   else act(control, () => ACTIONS[action](item));
 });
+
+// `toggle` does not bubble.
+document.addEventListener('toggle', ({ target }) => {
+  const card = target.closest?.('details') && target.closest('.card');
+  if (card) openFolds[target.open ? 'add' : 'delete'](`${card.dataset.id} ${target.dataset.key}`);
+}, true);
 
 /** Asks for a text. It stays open until the text is saved, so an error does not lose it. */
 function openEditor({ title, text = '', label, save, value = '', work }) {
@@ -444,7 +455,10 @@ for (const control of document.querySelectorAll('[data-close]')) {
   control.addEventListener('click', () => control.closest('dialog').close());
 }
 
-$('open-add').addEventListener('click', () => $('add-dialog').showModal());
+$('open-add').addEventListener('click', () => {
+  $('add-dialog').querySelector('.problem').textContent = '';
+  $('add-dialog').showModal();
+});
 
 $('problem').querySelector('button').addEventListener('click', () => showProblem());
 
@@ -453,7 +467,15 @@ $('check').addEventListener('click', () => act($('check'), async () => {
   toast('Checked for new work');
 }));
 
-$('parallel').addEventListener('change', () => act($('parallel'), () => api('POST', '/api/parallel', { parallel: $('parallel').value })));
+// One after the other, so that a quick second choice is the one that counts.
+let choosing = Promise.resolve();
+$('parallel').addEventListener('change', () => {
+  const parallel = $('parallel').value;
+  choosing = choosing.then(() => act($('parallel'), () => api('POST', '/api/parallel', { parallel }).catch((error) => {
+    $('parallel').value = last.parallel;
+    throw error;
+  })));
+});
 
 $('fetch').addEventListener('click', () => act($('fetch'), async () => {
   const { brief } = await api('POST', '/api/brief', { repo: form.repo.value, workItem: form.workItem.value });

@@ -21,6 +21,8 @@ export interface Item {
   fed?: boolean;
   /** How often the factory went down during this item. */
   interruptions: number;
+  /** The finished item that this one runs again. */
+  retryOf?: string;
   result?: RunResult;
   delivery?: Delivery;
   pullRequest?: PullRequest;
@@ -39,7 +41,7 @@ export interface PullRequest extends OpenedPullRequest {
   note?: string;
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'plan' | 'continues' | 'fed'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'plan' | 'continues' | 'fed' | 'retryOf'>;
 
 interface State {
   paused: boolean;
@@ -157,8 +159,8 @@ export class Queue {
     const item = this.get(id);
     const { repo, workItem, brief, plan, continues, pullRequest, status, delivery } = item;
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    if (!pullRequest) return this.add({ repo, workItem, brief, plan, continues });
-    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief, plan });
+    if (!pullRequest) return this.add({ repo, workItem, brief, plan, continues, retryOf: id });
+    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief, plan, retryOf: id });
     // An unfinished round stays on its own item: two items must not work on one pull request.
     if (delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
     this.goOn(item, continues);

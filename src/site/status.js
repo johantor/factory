@@ -16,7 +16,7 @@ export function needOf(item, items) {
   const { status, delivery, pullRequest, result } = item;
   if (status !== 'finished' || delivery?.state === 'sending') return undefined;
   if (pullRequest && pullRequest.state !== 'open') return undefined;
-  const isOpen = !wasRunAgain(item, items);
+  const isOpen = !items.some(({ retryOf }) => retryOf === item.id);
   if (result.outcome === 'blocked' && isOpen) return 'question';
   if (delivery?.state === 'held') return 'approval';
   if (delivery?.state === 'failed') return 'unsent';
@@ -24,11 +24,6 @@ export function needOf(item, items) {
   if (result.outcome === 'failed' && isOpen && result.reason !== STOPPED) return 'failed';
   if (result.outcome === 'no-go' && isOpen) return 'no-go';
   return undefined;
-}
-
-/** Run again queues a copy and keeps the old item as history. */
-function wasRunAgain({ repo, brief, finishedAt }, items) {
-  return items.some((other) => other.repo === repo && other.brief === brief && other.addedAt > finishedAt);
 }
 
 /** A time as the distance from now, and past a day as the date. */
