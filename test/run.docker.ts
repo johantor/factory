@@ -1,6 +1,6 @@
 // Runs the factory against real containers, with a stand-in for Claude. Needs Docker.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -8,6 +8,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { loadConfig, parseConfig, type Config } from '../src/config.ts';
 import { SourceRepo } from '../src/git.ts';
 import { MAX_PARALLEL } from '../src/queue.ts';
@@ -22,6 +24,8 @@ const concurrency = { concurrency: MAX_PARALLEL };
 // A program on this computer that a run must not reach.
 const host = createServer((_, response) => response.end('host')).listen(0, '0.0.0.0');
 let hostPort = 0;
+
+const docker = (...args: string[]) => promisify(execFile)('docker', args);
 
 function git(...args: string[]): string {
   return execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { encoding: 'utf8' });
@@ -58,14 +62,21 @@ createServer((_, response) => {
   return path;
 }
 
-async function runOnce(name: string, settings: Config, options: { stopAfterMs?: number; continues?: Continuation; pullRequestBranch?: string; plan?: string; stopAt?: string } = {}) {
+async function runOnce(name: string, settings: Config, options: { continues?: Continuation; pullRequestBranch?: string; plan?: string; stopAt?: string; stopWhileCreating?: boolean } = {}) {
   const id = `factory-test-${name}-${process.pid}`;
   const runDir = join(dir, name);
   const { continues, pullRequestBranch, plan } = options;
   const stop = new AbortController();
-  const signal = options.stopAfterMs ? AbortSignal.timeout(options.stopAfterMs) : stop.signal;
   const log = (line: string) => void (options.stopAt && line.includes(options.stopAt) && stop.abort());
-  const result = await run({ id, config: settings, brief: `scenario:${name}`, runDir, plan, continues, pullRequestBranch, log, signal });
+  const running = run({ id, config: settings, brief: `scenario:${name}`, runDir, plan, continues, pullRequestBranch, log, signal: stop.signal });
+  if (options.stopWhileCreating) {
+    // The first container comes right after this network.
+    let ended = false;
+    void running.finally(() => { ended = true; });
+    while (!ended && !(await docker('network', 'ls', '-q', '--filter', `name=${id}-out`)).stdout) await sleep(20);
+    stop.abort();
+  }
+  const result = await running;
   const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' })
     + execFileSync('docker', ['network', 'ls', '-q', '--filter', `label=factory.run=${id}`], { encoding: 'utf8' });
   assert.equal(left, '', 'containers or networks were left behind');
@@ -252,7 +263,7 @@ test('runs', concurrency, async (t) => {
       assert.equal(execFileSync('docker', ['ps', '-aq', '--filter', `name=${id}`], { encoding: 'utf8' }), '');
     }),
     t.test('a stop during the start leaves nothing behind', async () => {
-      const { result } = await runOnce('stop', config(), { stopAfterMs: 4000 });
+      const { result } = await runOnce('stop', config(), { stopWhileCreating: true });
       assert.equal(result.reason, 'Stopped by the user');
     }),
   ]);

@@ -3,65 +3,130 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Factory</title>
+  <title>factory</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f1a" media="(prefers-color-scheme: dark)">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Factory</h1>
-    <p id="summary" role="status">Loading</p>
-    <label class="inline" id="parallel-label" hidden>Runs at the same time <select id="parallel"></select></label>
-    <button id="pause" type="button" hidden></button>
+  <!-- Inline, so that an icon takes the colour of its text. app.js uses them too. -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M9.5 4 8 20M16 4l-1.5 16M4.5 9h16M3.5 15h16"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M8 6h10v10M18 6 6 18"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20v-4L16 4l4 4L8 20ZM13 7l4 4"/></symbol>
+    <symbol id="i-remove" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-resume" viewBox="0 0 24 24"><path d="M7 5v14l12-7Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-again" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L20 9M20 4v5h-5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-answer" viewBox="0 0 24 24"><path d="M4 5h16v11h-8l-4 4v-4H4Z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6ZM14 3v4h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 20.5h6"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"/></symbol>
+    <symbol id="i-dark" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
+  </svg>
+
+  <header class="bar">
+    <h1 class="brand">factory<i>.</i></h1>
+    <p id="summary" class="live" role="status">Loading</p>
+    <div class="controls">
+      <label id="parallel-label" hidden>Runs at the same time <select id="parallel"></select></label>
+      <button id="pause" class="button" type="button" hidden></button>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-theme-choice="auto" aria-label="Same as the device" title="Same as the device"><svg class="icon" aria-hidden="true"><use href="#i-auto"/></svg></button>
+      <button type="button" data-theme-choice="light" aria-label="Light" title="Light"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg></button>
+      <button type="button" data-theme-choice="dark" aria-label="Dark" title="Dark"><svg class="icon" aria-hidden="true"><use href="#i-dark"/></svg></button>
+    </div>
+    <button id="open-add" class="button filled" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add work</button>
   </header>
-  <p id="problem" role="alert" hidden></p>
+
+  <nav class="jump" aria-label="Sections">
+    <a href="#needs-title" data-column="needs"><b></b> Needs me</a>
+    <a href="#running-title" data-column="running"><b></b> Running</a>
+    <a href="#queue-title" data-column="queue"><b></b> Up next</a>
+    <a href="#finished-title" data-column="finished"><b></b> Finished</a>
+  </nav>
 
   <main>
-    <section aria-labelledby="running-title">
-      <h2 id="running-title">Running now</h2>
+    <section class="column" data-column="needs" aria-labelledby="needs-title">
+      <h2 id="needs-title" tabindex="-1">Needs me <span id="needs-count" class="count"></span></h2>
+      <div id="needs"></div>
+    </section>
+
+    <section class="column" data-column="running" aria-labelledby="running-title">
+      <h2 id="running-title" tabindex="-1">Running <span id="running-count" class="count"></span></h2>
       <div id="running"></div>
     </section>
 
-    <section aria-labelledby="queue-title">
-      <h2 id="queue-title">Up next</h2>
-      <ol id="queue"></ol>
-    </section>
-
-    <section aria-labelledby="add-title">
-      <h2 id="add-title">Add work</h2>
+    <section class="column" data-column="queue" aria-labelledby="queue-title">
+      <h2 id="queue-title" tabindex="-1">Up next <span id="queue-count" class="count"></span></h2>
+      <div id="queue"></div>
       <div id="feeds"></div>
-      <button id="check" type="button" hidden>Check for new work now</button>
-      <form id="add">
-        <label>Repository <select name="repo" required></select></label>
-        <div class="fetch">
-          <label>Work item ID <input name="workItem" inputmode="numeric" pattern="\d*" autocomplete="off"></label>
-          <button id="fetch" type="button">Get the text</button>
-        </div>
-        <label>What crew should do <textarea name="brief" rows="7" required></textarea></label>
-        <details>
-          <summary>Plan from crew</summary>
-          <label>The plan file's text, when you planned this with crew already <textarea name="plan" rows="7"></textarea></label>
-        </details>
-        <button class="primary" type="submit">Add to queue</button>
-      </form>
+      <button id="check" class="button" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-again"/></svg>Check for new work now</button>
     </section>
 
-    <section aria-labelledby="finished-title">
-      <h2 id="finished-title">Finished</h2>
+    <section class="column" data-column="finished" aria-labelledby="finished-title">
+      <h2 id="finished-title" tabindex="-1">Finished <span id="finished-count" class="count"></span></h2>
       <div id="finished"></div>
     </section>
   </main>
 
+  <dialog id="add-dialog" aria-labelledby="add-title">
+    <form id="add">
+      <div class="dialog-head">
+        <h2 id="add-title">Add work</h2>
+        <button class="button round" type="button" data-close aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <label>Repository <select name="repo" required autofocus></select></label>
+      <div class="fetch">
+        <label>Work item ID <input name="workItem" inputmode="numeric" pattern="\d*" autocomplete="off"></label>
+        <button id="fetch" class="button" type="button">Get the text</button>
+      </div>
+      <label>What crew should do <textarea name="brief" rows="8" required></textarea></label>
+      <details>
+        <summary>Plan from crew</summary>
+        <label>The plan file's text, when you planned this with crew already <textarea name="plan" rows="7"></textarea></label>
+      </details>
+      <p class="problem" role="alert"></p>
+      <div class="actions"><button class="button filled" type="submit">Add to queue</button></div>
+    </form>
+  </dialog>
+
   <dialog id="editor" aria-labelledby="editor-title">
-    <form method="dialog">
-      <h2 id="editor-title"></h2>
-      <p id="editor-text" class="reason"></p>
-      <label><span id="editor-label"></span> <textarea name="text" rows="14" required></textarea></label>
+    <form>
+      <div class="dialog-head">
+        <h2 id="editor-title"></h2>
+        <button class="button round" type="button" data-close aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <p id="editor-text" class="quote"></p>
+      <label><span id="editor-label"></span> <textarea name="text" rows="10" required></textarea></label>
+      <p class="problem" role="alert"></p>
       <div class="actions">
-        <button class="primary" value="save"></button>
-        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="editor-save" class="button filled" type="submit"></button>
+        <button class="button" type="button" data-close>Cancel</button>
       </div>
     </form>
   </dialog>
+
+  <div class="toasts">
+    <div id="problem" class="toast bad" hidden>
+      <span role="alert"></span>
+      <button class="button round" type="button" aria-label="Close this message" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p id="toast" class="toast" role="status"></p>
+  </div>
 </body>
 </html>

@@ -50,6 +50,19 @@ test('without the key there is only the login page', async () => {
   assert.equal((await send('GET', '/?key=wrong', undefined, { cookie: '' })).status, 401);
 });
 
+test('serves every file that a page names, and those of the login page without the key', async () => {
+  const names = (page: string) => [...page.matchAll(/(?:src|href)="(\/[\w.-]+)"/g)].map(([, path]) => path!);
+  const login = names(await (await send('GET', '/', undefined, { cookie: '' })).text());
+  assert.ok(login.length);
+  for (const path of login) assert.equal((await send('GET', path, undefined, { cookie: '' })).status, 200, path);
+  const app = await (await send('GET', '/app.js')).text();
+  const imports = [...app.matchAll(/from '\.(\/[\w.-]+)'/g)].map(([, path]) => path!);
+  for (const path of [...names(await (await send('GET', '/')).text()), ...imports]) {
+    assert.equal((await send('GET', path)).status, 200, path);
+  }
+  assert.equal((await send('GET', '/app.js', undefined, { cookie: '' })).status, 401);
+});
+
 test('the link logs in and drops the key from the address', async () => {
   const response = await send('GET', `/?key=${key}`, undefined, { cookie: '' });
   assert.equal(response.status, 303);

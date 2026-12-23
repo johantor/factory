@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Factory: log in</title>
+  <title>factory: log in</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-  <header><h1>Factory</h1></header>
+<body class="login">
   <main>
-    <section>
-      <form method="get" action="/">
-        <label>Access key <input name="key" type="password" autocomplete="current-password" required></label>
-        <p class="note">It is at the end of the link that <code>factory start</code> prints.</p>
-        <button class="primary" type="submit">Log in</button>
-      </form>
-    </section>
+    <h1 class="brand">factory<i>.</i></h1>
+    <form class="card" method="get" action="/">
+      <label>Access key <input name="key" type="password" autocomplete="current-password" aria-describedby="where" required></label>
+      <p id="where" class="facts">It is at the end of the link that <code>factory start</code> prints.</p>
+      <button class="button filled" type="submit">Log in</button>
+    </form>
   </main>
 </body>
 </html>
