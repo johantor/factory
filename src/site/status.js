@@ -12,17 +12,16 @@ export const NEED = {
 const STOPPED = 'Stopped by the user';
 
 /** @returns {keyof typeof NEED | undefined} Undefined when nobody has to do anything. */
-export function needOf(item, items) {
-  const { status, delivery, pullRequest, result } = item;
+export function needOf(item) {
+  const { status, retried, delivery, pullRequest, result } = item;
   if (status !== 'finished' || delivery?.state === 'sending') return undefined;
   if (pullRequest && pullRequest.state !== 'open') return undefined;
-  const isOpen = !items.some(({ retryOf }) => retryOf === item.id);
-  if (result.outcome === 'blocked' && isOpen) return 'question';
+  if (result.outcome === 'blocked' && !retried) return 'question';
   if (delivery?.state === 'held') return 'approval';
   if (delivery?.state === 'failed') return 'unsent';
   if (pullRequest?.note) return 'feedback';
-  if (result.outcome === 'failed' && isOpen && result.reason !== STOPPED) return 'failed';
-  if (result.outcome === 'no-go' && isOpen) return 'no-go';
+  if (result.outcome === 'failed' && !retried && result.reason !== STOPPED) return 'failed';
+  if (result.outcome === 'no-go' && !retried) return 'no-go';
   return undefined;
 }
 

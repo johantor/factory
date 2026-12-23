@@ -313,7 +313,7 @@ function fill(id, cards, empty, emptyIcon) {
 function draw(state) {
   const by = (status) => state.items.filter((item) => item.status === status);
   const [running, queued, finished] = [by('running'), by('queued'), by('finished').sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : -1))];
-  const needs = new Map(finished.map((item) => [item, needOf(item, state.items)]));
+  const needs = new Map(finished.map((item) => [item, needOf(item)]));
   const waiting = finished.filter((item) => needs.get(item));
   const notices = [
     !state.repos.length && notice('no-repos', 'No repositories yet', 'Run factory init with the address of a repository, on the computer that runs the factory.'),
@@ -332,8 +332,6 @@ function draw(state) {
 
   const count = notices.length + waiting.length;
   document.title = count ? `(${count}) factory` : 'factory';
-  setText($('summary'), `${state.paused ? 'Paused' : running.length ? `${running.length} running` : 'Idle'}, ${queued.length} next`);
-  $('summary').dataset.state = state.paused ? 'paused' : 'on';
 
   $('pause').hidden = false;
   $('pause').dataset.action = state.paused ? 'resume' : 'pause';
@@ -347,6 +345,13 @@ function draw(state) {
   if (state.repos.join('\n') === [...form.repo.options].map(({ value }) => value).join('\n')) return;
   form.repo.replaceChildren(...state.repos.map((name) => new Option(name, name)));
   if (state.repos.includes(chosen)) form.repo.value = chosen;
+}
+
+/** Not in `draw`, which also runs while the factory does not answer. */
+function summarize({ items, paused }) {
+  const count = (status) => items.filter((item) => item.status === status).length;
+  setText($('summary'), `${paused ? 'Paused' : count('running') ? `${count('running')} running` : 'Idle'}, ${count('queued')} next`);
+  $('summary').dataset.state = paused ? 'paused' : 'on';
 }
 
 /** A status region is read out on every change of its text, also to the same words. */
@@ -373,7 +378,10 @@ async function refresh() {
     answered = turn;
     // The minute is part of it, since the cards say how long ago a run finished.
     const key = JSON.stringify([state, [...opened], Math.floor(Date.now() / 60_000)]);
-    if (key !== drawn) draw(state);
+    if (key !== drawn) {
+      draw(state);
+      summarize(state);
+    }
     drawn = key;
   } catch (error) {
     drawn = '';

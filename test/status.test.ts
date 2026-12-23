@@ -4,41 +4,38 @@ import { test } from 'node:test';
 import { ago, needOf } from '../src/site/status.js';
 
 const finished = (outcome: string, more: object = {}) => ({
-  id: 'a', status: 'finished',
+  status: 'finished',
   result: { outcome, reason: 'Because' }, ...more,
 });
-const need = (item: object, ...others: object[]) => needOf(item, [item, ...others]);
 const open = { state: 'open' };
 
 test('a person is needed for a question, an approval and everything that went wrong', () => {
-  assert.equal(need(finished('blocked')), 'question');
-  assert.equal(need(finished('blocked', { delivery: { state: 'failed' } })), 'question');
-  assert.equal(need(finished('go', { delivery: { state: 'held' } })), 'approval');
-  assert.equal(need(finished('go', { delivery: { state: 'failed' } })), 'unsent');
-  assert.equal(need(finished('go', { delivery: { state: 'opened' }, pullRequest: { ...open, note: 'All 3 rounds are used' } })), 'feedback');
-  assert.equal(need(finished('failed')), 'failed');
-  assert.equal(need(finished('no-go', { delivery: { state: 'opened' }, pullRequest: open })), 'no-go');
+  assert.equal(needOf(finished('blocked')), 'question');
+  assert.equal(needOf(finished('blocked', { delivery: { state: 'failed' } })), 'question');
+  assert.equal(needOf(finished('go', { delivery: { state: 'held' } })), 'approval');
+  assert.equal(needOf(finished('go', { delivery: { state: 'failed' } })), 'unsent');
+  assert.equal(needOf(finished('go', { delivery: { state: 'opened' }, pullRequest: { ...open, note: 'All 3 rounds are used' } })), 'feedback');
+  assert.equal(needOf(finished('failed')), 'failed');
+  assert.equal(needOf(finished('no-go', { delivery: { state: 'opened' }, pullRequest: open })), 'no-go');
 });
 
 test('nobody is needed for work that goes on or is over', () => {
-  assert.equal(need({ status: 'queued' }), undefined);
-  assert.equal(need({ status: 'running' }), undefined);
-  assert.equal(need(finished('go', { delivery: { state: 'opened' }, pullRequest: open })), undefined);
-  assert.equal(need(finished('no-go', { delivery: { state: 'sending' } })), undefined);
-  assert.equal(need(finished('no-go', { pullRequest: { state: 'merged' } })), undefined);
+  assert.equal(needOf({ status: 'queued' }), undefined);
+  assert.equal(needOf({ status: 'running' }), undefined);
+  assert.equal(needOf(finished('go', { delivery: { state: 'opened' }, pullRequest: open })), undefined);
+  assert.equal(needOf(finished('no-go', { delivery: { state: 'sending' } })), undefined);
+  assert.equal(needOf(finished('no-go', { pullRequest: { state: 'merged' } })), undefined);
 });
 
 test('a run that a person stopped asks nothing, with the reason that run.ts gives', () => {
   const reason = 'Stopped by the user';
   assert.ok(readFileSync(new URL('../src/run.ts', import.meta.url), 'utf8').includes(`'${reason}'`));
-  assert.equal(need(finished('failed', { result: { outcome: 'failed', reason } })), undefined);
+  assert.equal(needOf(finished('failed', { result: { outcome: 'failed', reason } })), undefined);
 });
 
 test('a failed run that was queued again asks nothing, but a result that waits for approval still does', () => {
-  const again = { id: 'b', status: 'queued', retryOf: 'a' };
-  assert.equal(need(finished('failed'), again), undefined);
-  assert.equal(need(finished('failed'), { ...again, retryOf: 'c' }), 'failed');
-  assert.equal(need(finished('go', { delivery: { state: 'held' } }), again), 'approval');
+  assert.equal(needOf(finished('failed', { retried: true })), undefined);
+  assert.equal(needOf(finished('go', { retried: true, delivery: { state: 'held' } })), 'approval');
 });
 
 test('says how long ago a run finished', () => {

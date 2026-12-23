@@ -21,8 +21,8 @@ export interface Item {
   fed?: boolean;
   /** How often the factory went down during this item. */
   interruptions: number;
-  /** The finished item that this one runs again. */
-  retryOf?: string;
+  /** A new item runs this one again. */
+  retried?: boolean;
   result?: RunResult;
   delivery?: Delivery;
   pullRequest?: PullRequest;
@@ -41,7 +41,7 @@ export interface PullRequest extends OpenedPullRequest {
   note?: string;
 }
 
-export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'plan' | 'continues' | 'fed' | 'retryOf'>;
+export type NewItem = Pick<Item, 'repo' | 'workItem' | 'brief' | 'plan' | 'continues' | 'fed'>;
 
 interface State {
   paused: boolean;
@@ -159,12 +159,17 @@ export class Queue {
     const item = this.get(id);
     const { repo, workItem, brief, plan, continues, pullRequest, status, delivery } = item;
     if (status !== 'finished') throw new QueueError('This item has not finished yet');
-    if (!pullRequest) return this.add({ repo, workItem, brief, plan, continues, retryOf: id });
-    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.add({ repo, workItem, brief, plan, retryOf: id });
+    if (!pullRequest) return this.addAgain(item, { repo, workItem, brief, plan, continues });
+    if (pullRequest.state !== 'open' || delivery?.state === 'opened') return this.addAgain(item, { repo, workItem, brief, plan });
     // An unfinished round stays on its own item: two items must not work on one pull request.
     if (delivery?.state === 'sending') throw new QueueError('Wait until this is sent');
     this.goOn(item, continues);
     return item;
+  }
+
+  private addAgain(old: Item, input: NewItem): Item {
+    old.retried = true;
+    return this.add(input);
   }
 
   /** Queues a blocked item again, first in line, to go on from where it stopped. */
@@ -204,6 +209,7 @@ export class Queue {
   }
 
   private goOn(item: Item, continues: Item['continues']): void {
+    item.retried = undefined;
     this.markFed(item);
     item.continues = continues;
     item.status = 'queued';

@@ -136,6 +136,18 @@ test('an error before the run starts is that item\'s result', async () => {
   assert.equal(queue.get(id).result?.reason, 'no token');
 });
 
+test('an item that was run again counts as new when it goes on itself', () => {
+  const file = newFile();
+  const queue = new Queue(file);
+  const { id } = queue.add(task('A'));
+  queue.take();
+  queue.finish(id, result('blocked'), { pause: false });
+  queue.remove(queue.retry(id).id);
+  assert.equal(new Queue(file).get(id).retried, true);
+  queue.answer(id, 'Blue');
+  assert.equal(new Queue(file).get(id).retried, undefined);
+});
+
 test('an answer puts a blocked item first in line, with every answer so far', async () => {
   const file = newFile();
   const queue = new Queue(file);
@@ -192,7 +204,7 @@ test('a round goes on from the last run, first in line, and a failed one keeps i
     change();
     const fresh = queue.retry(id);
     assert.notEqual(fresh.id, id);
-    assert.equal(fresh.retryOf, id);
+    assert.equal(queue.get(id).retried, true);
     assert.equal(fresh.pullRequest, undefined);
     queue.remove(fresh.id);
     if (queue.get(id).pullRequest!.state === 'open') queue.startRound(id, []);
