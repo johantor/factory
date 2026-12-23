@@ -9,6 +9,12 @@ const BASE_IMAGE = 'factory-base';
 const PROXY = 'http://egress:8080';
 const SERVICE_READY_MS = 5 * 60_000;
 
+/** The isolated network needs Docker 28. */
+export async function requireDocker(): Promise<void> {
+  const version = (await exec('docker', ['version', '--format', '{{.Server.Version}}'])).trim();
+  if (parseInt(version, 10) < 28) throw new Error(`Docker is version ${version}; the factory needs 28 or later`);
+}
+
 /**
  * One run's containers. The agent and its services share an internal network with no route out;
  * the egress proxy is the one container that is on the outside network too.

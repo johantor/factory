@@ -15,11 +15,10 @@ You need Docker 28 or later, git and Node 26 or later. The repository you point 
 
 ```bash
 npm install
-mkdir -p ~/.factory/repos
-cp -R examples/dotnet ~/.factory/repos/site   # or examples/node; then edit factory.yml
-
 export CLAUDE_CODE_OAUTH_TOKEN=…              # from `claude setup-token`
 export FACTORY_ADO_TOKEN=…                    # or FACTORY_GITHUB_TOKEN; see Tokens
+
+node src/cli.ts init https://dev.azure.com/acme/Site/_git/Site --name site
 node src/cli.ts start                         # --lan to reach it from your phone
 ```
 
@@ -34,6 +33,24 @@ since a used-up plan or a broken image would fail the next item as well.
 containers, database and network, so runs of the same repository do not touch each other. What they
 share is your Claude plan and this computer: every run can use up to its `limits.memory`, plus its
 database. Two items that change the same code still end as branches that conflict.
+
+### Add a repository
+
+`init` reads the repository's default branch, and drafts `~/.factory/repos/<name>` with a `factory.yml` and a
+`Dockerfile` from the example for .NET or Node. It refuses a repository without a committed `.claude/crew.md`, and one
+that has only .NET Framework projects.
+
+Then it does what a run does before crew starts: build the image, start the services, load the pages. That uses no
+Claude usage. Expect it to fail the first time when the repository needs more than the example has. The draft has an empty
+database, since `init` cannot know where your backup is, and the versions of the example, not yours. Edit the two files, then
+repeat the check:
+
+```bash
+node src/cli.ts check site
+```
+
+The check does not run your tests, and does not try what the tokens may write. For another stack, copy a folder from
+`examples/` to `~/.factory/repos` yourself.
 
 ### Tokens
 

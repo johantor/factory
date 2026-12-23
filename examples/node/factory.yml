@@ -8,6 +8,7 @@ githubIssues: true
 # Takes the open issues with this label, when one of these people changed the title or text last:
 #   people: [anna]
 #   feed: { label: factory }
+# With Azure Boards it is a saved query, { query: <its ID> }, and people are sign-in addresses.
 
 services:
   db:

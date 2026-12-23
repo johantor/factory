@@ -97,23 +97,7 @@ export async function run(options: RunInput): Promise<RunResult> {
 async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult): Promise<void> {
   const { config, runDir, log } = input;
 
-  log(`Cloning ${config.baseBranch}`);
-  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir, input.pullRequestBranch);
-  const start = await source.start();
-  const bundle = join(runDir, 'source.bundle');
-  await source.createBundle(bundle, config.baseBranch);
-
-  log('Building the image');
-  await sandbox.build(config);
-  log('Starting the containers');
-  await sandbox.start(config);
-  await checkOut(sandbox, bundle, config);
-
-  if (config.pages.length) {
-    log(`Checking ${config.pages.length} page(s) before crew starts`);
-    log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
-  }
-
+  const { source, start } = await prepare(input, sandbox);
   await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   // After the page check: the branch can hold work that is half done.
   let plan: string | undefined;
@@ -154,6 +138,41 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
     });
   }
   result.outcome = outcome;
+}
+
+/** Everything before crew starts: the clone, the image, the services, the checkout and the pages. */
+async function prepare(input: Pick<RunInput, 'config' | 'runDir' | 'log' | 'pullRequestBranch'>, sandbox: Sandbox) {
+  const { config, runDir, log } = input;
+  log(`Cloning ${config.baseBranch}`);
+  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir, input.pullRequestBranch);
+  const start = await source.start();
+  const bundle = join(runDir, 'source.bundle');
+  await source.createBundle(bundle, config.baseBranch);
+
+  log('Building the image');
+  await sandbox.build(config);
+  log('Starting the containers');
+  await sandbox.start(config);
+  await checkOut(sandbox, bundle, config);
+
+  if (config.pages.length) {
+    log(`Checking ${config.pages.length} page(s) before crew starts`);
+    log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
+  }
+  return { source, start };
+}
+
+/** Does what a run does before crew starts, and throws when that fails. It costs no Claude usage. */
+export async function check(input: Pick<RunInput, 'id' | 'config' | 'runDir' | 'log' | 'signal'>): Promise<void> {
+  const { id, config, log, signal } = input;
+  const sandbox = new Sandbox(id, AbortSignal.any([signal, AbortSignal.timeout(config.limits.minutes * 60_000)]));
+  try {
+    await prepare(input, sandbox);
+  } finally {
+    for (const line of await sandbox.refusedRequests()) log(`Network: ${line}`);
+    log('Removing the containers');
+    await sandbox.remove();
+  }
 }
 
 async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promise<void> {
