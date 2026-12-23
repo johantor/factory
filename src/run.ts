@@ -72,8 +72,8 @@ export async function run(options: RunInput): Promise<RunResult> {
   };
   const input = { ...options, log };
 
-  const timeLimit = AbortSignal.timeout(config.limits.minutes * 60_000);
-  const sandbox = new Sandbox(id, AbortSignal.any([input.signal, timeLimit]));
+  const { signal, explain } = limited(input.signal, config.limits.minutes);
+  const sandbox = new Sandbox(id, signal);
   const result: RunResult = {
     outcome: 'failed', reason: '', commits: [], stat: '', blocking: [], skippedChecks: [], refusedRequests: [], minutes: 0,
   };
@@ -81,9 +81,7 @@ export async function run(options: RunInput): Promise<RunResult> {
     await runInSandbox(input, sandbox, result);
   } catch (error) {
     result.outcome = 'failed';
-    if (input.signal.aborted) result.reason = 'Stopped by the user';
-    else if (timeLimit.aborted) result.reason = `Stopped at the ${config.limits.minutes} minute limit`;
-    else result.reason = error instanceof Error ? error.message : String(error);
+    result.reason = explain(error);
   } finally {
     result.refusedRequests = await sandbox.refusedRequests();
     log('Removing the containers');
@@ -94,26 +92,21 @@ export async function run(options: RunInput): Promise<RunResult> {
   return result;
 }
 
+/** Ends at a stop or at the time limit, and says afterwards which of them caused an error. */
+function limited(stop: AbortSignal, minutes: number): { signal: AbortSignal; explain: (error: unknown) => string } {
+  const timeLimit = AbortSignal.timeout(minutes * 60_000);
+  const explain = (error: unknown) => {
+    if (stop.aborted) return 'Stopped by the user';
+    if (timeLimit.aborted) return `Stopped at the ${minutes} minute limit`;
+    return error instanceof Error ? error.message : String(error);
+  };
+  return { signal: AbortSignal.any([stop, timeLimit]), explain };
+}
+
 async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult): Promise<void> {
   const { config, runDir, log } = input;
 
-  log(`Cloning ${config.baseBranch}`);
-  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir, input.pullRequestBranch);
-  const start = await source.start();
-  const bundle = join(runDir, 'source.bundle');
-  await source.createBundle(bundle, config.baseBranch);
-
-  log('Building the image');
-  await sandbox.build(config);
-  log('Starting the containers');
-  await sandbox.start(config);
-  await checkOut(sandbox, bundle, config);
-
-  if (config.pages.length) {
-    log(`Checking ${config.pages.length} page(s) before crew starts`);
-    log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
-  }
-
+  const { source, start } = await prepare(input, sandbox);
   await sandbox.mustAgent(['mkdir', '-p', PROOF_DIR]);
   // After the page check: the branch can hold work that is half done.
   let plan: string | undefined;
@@ -154,6 +147,44 @@ async function runInSandbox(input: RunInput, sandbox: Sandbox, result: RunResult
     });
   }
   result.outcome = outcome;
+}
+
+/** Everything before crew starts: the clone, the image, the services, the checkout and the pages. */
+async function prepare(input: Pick<RunInput, 'config' | 'runDir' | 'log' | 'pullRequestBranch'>, sandbox: Sandbox) {
+  const { config, runDir, log } = input;
+  log(`Cloning ${config.baseBranch}`);
+  const source = await SourceRepo.clone(config.repo, config.baseBranch, runDir, input.pullRequestBranch);
+  const start = await source.start();
+  const bundle = join(runDir, 'source.bundle');
+  await source.createBundle(bundle, config.baseBranch);
+
+  log('Building the image');
+  await sandbox.build(config);
+  log('Starting the containers');
+  await sandbox.start(config);
+  await checkOut(sandbox, bundle, config);
+
+  if (config.pages.length) {
+    log(`Checking ${config.pages.length} page(s) before crew starts`);
+    log(await sandbox.mustAgent(['bash', '/opt/factory/check-pages.sh', ...config.pages]));
+  }
+  return { source, start };
+}
+
+/** Does what a run does before crew starts, and throws when that fails. It costs no Claude usage. */
+export async function check(input: Pick<RunInput, 'id' | 'config' | 'runDir' | 'log' | 'signal'>): Promise<void> {
+  const { id, config, log } = input;
+  const { signal, explain } = limited(input.signal, config.limits.minutes);
+  const sandbox = new Sandbox(id, signal);
+  try {
+    await prepare(input, sandbox);
+  } catch (error) {
+    throw new Error(explain(error));
+  } finally {
+    for (const line of await sandbox.refusedRequests()) log(`Network: ${line}`);
+    log('Removing the containers');
+    await sandbox.remove();
+  }
 }
 
 async function checkOut(sandbox: Sandbox, bundle: string, config: Config): Promise<void> {

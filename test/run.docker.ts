@@ -11,7 +11,7 @@ import { after, before, test } from 'node:test';
 import { loadConfig, parseConfig, type Config } from '../src/config.ts';
 import { SourceRepo } from '../src/git.ts';
 import { MAX_PARALLEL } from '../src/queue.ts';
-import { run, type Continuation } from '../src/run.ts';
+import { check, run, type Continuation } from '../src/run.ts';
 
 const site = new URL('./site/', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'factory-docker-'));
@@ -237,6 +237,19 @@ test('runs', concurrency, async (t) => {
       assert.equal(result.outcome, 'failed');
       assert.match(result.reason, /0\.75 minute limit/);
       assert.ok(existsSync(join(runDir, 'plan-date.md')));
+    }),
+    t.test('a check does what comes before crew, and nothing else', async () => {
+      const lines: string[] = [];
+      const id = `factory-test-check-${process.pid}`;
+      const checkOnce = (name: string, pages: string) => {
+        mkdirSync(join(dir, name));
+        return check({ id: `${id}-${name}`, config: config(`pages: [${pages}]`), runDir: join(dir, name), log: (line) => lines.push(line), signal: new AbortController().signal });
+      };
+      await checkOnce('check', '/');
+      assert.match(lines.join('\n'), /200 \/\n/);
+      assert.equal(existsSync(join(dir, 'check/events.jsonl')), false);
+      await assert.rejects(checkOnce('check-broken', '/broken'), /500 \/broken/);
+      assert.equal(execFileSync('docker', ['ps', '-aq', '--filter', `name=${id}`], { encoding: 'utf8' }), '');
     }),
     t.test('a stop during the start leaves nothing behind', async () => {
       const { result } = await runOnce('stop', config(), { stopAfterMs: 4000 });

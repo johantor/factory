@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { homedir, networkInterfaces } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadAccessKey } from './access.ts';
@@ -9,14 +9,17 @@ import { codeHostOf } from './code-host.ts';
 import { CLAUDE_LOGINS, loadConfig, type Config } from './config.ts';
 import { deliver } from './deliver.ts';
 import { Feed } from './feed.ts';
+import { init } from './init.ts';
 import { Queue } from './queue.ts';
-import { run, type RunResult } from './run.ts';
-import { Sandbox } from './sandbox.ts';
+import { check, run, type RunResult } from './run.ts';
+import { requireDocker, Sandbox } from './sandbox.ts';
 import { createSite } from './server.ts';
 import { trackerOf } from './tracker.ts';
 import { Worker, type DeliverItem, type ReadState, type RunItem } from './worker.ts';
 
-const USAGE = `usage: factory start [--lan]
+const USAGE = `usage: factory init <https address of a repository> [--name <name>]
+       factory check <name>
+       factory start [--lan]
        factory run <work item ID> --repo <folder with factory.yml>
        factory run --brief <file> --repo <folder with factory.yml>`;
 
@@ -29,14 +32,58 @@ const runDir = (runId: string) => join(HOME, 'runs', runId);
 async function main(): Promise<number> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { repo: { type: 'string' }, brief: { type: 'string' }, lan: { type: 'boolean', default: false } },
+    options: { repo: { type: 'string' }, brief: { type: 'string' }, lan: { type: 'boolean', default: false }, name: { type: 'string' } },
   });
   const [command, item, ...rest] = positionals;
+  const plain = item && !rest.length && !values.repo && !values.brief && !values.lan;
+  if (command === 'init' && plain) return initRepo(item, values.name);
+  if (values.name) throw new Error(USAGE);
+  if (command === 'check' && plain) return checkRepo(item);
   if (command === 'start' && !item && !values.repo && !values.brief) return start(values.lan);
   const oneTask = Boolean(item) !== Boolean(values.brief);
   if (command !== 'run' || !values.repo || !oneTask || rest.length || values.lan) throw new Error(USAGE);
   if (item && !/^\d+$/.test(item)) throw new Error(`"${item}" is not a work item ID`);
   return runOnce(values.repo, item, values.brief);
+}
+
+/** Drafts the settings of a repository and tries them. */
+async function initRepo(address: string, name: string | undefined): Promise<number> {
+  // Before the clone, so that a stop during it still removes the clone.
+  const signal = stopSignal();
+  await requireDocker();
+  const repo = await init(address, name, REPOS);
+  console.log(`Drafted ${join(REPOS, repo)}. Now \`check ${repo}\`: the first one downloads images, so it can take a while.`);
+  return checkRepo(repo, signal);
+}
+
+/** Starts a repository's containers and loads its pages as a run would, without Claude. */
+async function checkRepo(repo: string, signal = stopSignal()): Promise<number> {
+  const dir = join(REPOS, repo);
+  if (!existsSync(join(dir, 'factory.yml'))) throw new Error(`There is no ${join(dir, 'factory.yml')}; \`init\` makes one`);
+  const config = loadConfig(dir);
+  checkLogin(config);
+  await requireDocker();
+  const scratch = mkdtempSync(join(tmpdir(), 'factory-check-'));
+  try {
+    await check({ id: `factory-check-${randomBytes(4).toString('hex')}`, config, runDir: scratch, log: (line) => console.log(line), signal });
+    if (!config.pages.length) console.log('No page was loaded, since `pages` is empty.');
+    console.log(`\n${repo} is ready. Its tests and what the tokens may write were not tried.`);
+    return 0;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    console.error(`\n${error instanceof Error ? error.message : error}`);
+    console.error(`\nThe check failed. Edit ${join(dir, 'factory.yml')} or the Dockerfile beside it, then run \`check ${repo}\`.`);
+    return 1;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** The first Ctrl+C stops what runs and cleans up; the second one ends the process. */
+function stopSignal(): AbortSignal {
+  const stop = new AbortController();
+  for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => stop.abort());
+  return stop.signal;
 }
 
 /** Serves the site and works through the queue until it is told to stop. */
@@ -120,12 +167,8 @@ async function runOnce(repo: string, item: string | undefined, briefFile: string
   const brief = briefFile ? readFileSync(briefFile, 'utf8') : await readWorkItem(config, item!);
   const id = `factory-${item ?? 'task'}-${randomBytes(4).toString('hex')}`;
 
-  // The first Ctrl+C stops the run and cleans up; the second one ends the process.
-  const stop = new AbortController();
-  for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => stop.abort());
-
   console.log(`Run folder: ${runDir(id)}`);
-  const result = await run({ id, config, brief, runDir: runDir(id), log: (line) => console.log(line), signal: stop.signal });
+  const result = await run({ id, config, brief, runDir: runDir(id), log: (line) => console.log(line), signal: stopSignal() });
   print(result, config);
   return result.outcome === 'go' ? 0 : 1;
 }

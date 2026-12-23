@@ -7,6 +7,14 @@ const START = 'refs/factory/start';
 const RESULT = 'refs/factory/result';
 const REMOTE = 'refs/factory/remote';
 
+/** The branch that the remote itself names as its default. */
+export async function defaultBranch(url: string): Promise<string> {
+  const listed = await exec('git', ['ls-remote', '--symref', '--', url, 'HEAD'], { env: remoteEnv(url) });
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed)?.[1];
+  if (!branch) throw new Error(`${url} has no default branch; is it empty?`);
+  return branch;
+}
+
 /**
  * The factory's own copy of the repository: bare, and never written by the agent. The agent's
  * clone is never used on this computer, since its hooks and settings could run code here.
@@ -39,6 +47,14 @@ export class SourceRepo {
 
   start(): Promise<string> {
     return this.git('rev-parse', '--verify', START);
+  }
+
+  async files(): Promise<string[]> {
+    return (await this.git('ls-tree', '-r', '--name-only', '-z', START)).split('\0').filter(Boolean);
+  }
+
+  read(path: string): Promise<string> {
+    return this.git('show', `${START}:${path}`);
   }
 
   /** Reads the agent's commits as data and returns the new ones. */

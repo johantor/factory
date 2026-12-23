@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.11.0] - 2026-12-22
+
+### Added
+
+- `init` drafts the settings of a repository from its address, and tries them. `check` tries them again after you edit them.
+
 ## [0.10.1] - 2026-12-22
 
 ### Fixed

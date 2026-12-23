@@ -8,8 +8,9 @@ azureBoards:
   project: Site
 
 # Whose words may start a run: work items from the query, and comments on a pull request.
+# In Azure DevOps by sign-in address, on GitHub by user name.
 # people: [anna@acme.example]
-# Fills the queue from a saved query. The ID is in the query's address.
+# Fills the queue from a saved query, whose ID is in its address. GitHub issues use { label: factory }.
 # feed: { query: 00000000-0000-0000-0000-000000000000 }
 
 # subscription: CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`. api-key: ANTHROPIC_API_KEY,
