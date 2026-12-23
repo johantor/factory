@@ -48,28 +48,29 @@ async function main(): Promise<number> {
 
 /** Drafts the settings of a repository and tries them. */
 async function initRepo(address: string, name: string | undefined): Promise<number> {
+  // Before the clone, so that a stop during it still removes the clone.
+  const signal = stopSignal();
   await requireDocker();
   const repo = await init(address, name, REPOS);
-  console.log(`Drafted ${join(REPOS, repo)}. Now a check: the first one downloads images, so it can take a while.`);
-  return checkRepo(repo);
+  console.log(`Drafted ${join(REPOS, repo)}. Now \`check ${repo}\`: the first one downloads images, so it can take a while.`);
+  return checkRepo(repo, signal);
 }
 
 /** Starts a repository's containers and loads its pages as a run would, without Claude. */
-async function checkRepo(repo: string): Promise<number> {
+async function checkRepo(repo: string, signal = stopSignal()): Promise<number> {
   const dir = join(REPOS, repo);
   if (!existsSync(join(dir, 'factory.yml'))) throw new Error(`There is no ${join(dir, 'factory.yml')}; \`init\` makes one`);
+  const config = loadConfig(dir);
+  checkLogin(config);
+  await requireDocker();
   const scratch = mkdtempSync(join(tmpdir(), 'factory-check-'));
-  const signal = stopSignal();
   try {
-    const config = loadConfig(dir);
-    checkLogin(config);
-    await requireDocker();
     await check({ id: `factory-check-${randomBytes(4).toString('hex')}`, config, runDir: scratch, log: (line) => console.log(line), signal });
     if (!config.pages.length) console.log('No page was loaded, since `pages` is empty.');
     console.log(`\n${repo} is ready. Its tests and what the tokens may write were not tried.`);
     return 0;
   } catch (error) {
-    if (signal.aborted) throw new Error('Stopped');
+    if (signal.aborted) throw error;
     console.error(`\n${error instanceof Error ? error.message : error}`);
     console.error(`\nThe check failed. Edit ${join(dir, 'factory.yml')} or the Dockerfile beside it, then run \`check ${repo}\`.`);
     return 1;
