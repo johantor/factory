@@ -28,8 +28,14 @@ class BadRequest extends Error {}
 const FILES: Record<string, [file: string, type: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/patch.js': ['patch.js', 'text/javascript; charset=utf-8'],
+  '/status.js': ['status.js', 'text/javascript; charset=utf-8'],
+  '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
+/** What the login page needs. */
+const PUBLIC = ['/style.css', '/theme.js', '/icon.svg'];
 const MAX_BODY = 256 * 1024;
 
 export function createSite(options: SiteOptions): Server {
@@ -49,7 +55,7 @@ async function handle(options: SiteOptions, request: IncomingMessage, response: 
     response.writeHead(303, { location: '/', 'set-cookie': accessCookie(options.key), 'cache-control': 'no-store' }).end();
     return;
   }
-  if (pathname === '/style.css') return sendFile(response, 200, ...FILES[pathname]!);
+  if (PUBLIC.includes(pathname)) return sendFile(response, 200, ...FILES[pathname]!);
   if (!hasAccess(request, options.key)) {
     if (pathname === '/') return sendFile(response, 401, 'login.html', 'text/html; charset=utf-8');
     return send(response, 401, { error: 'Log in again with the link that `factory start` prints' });

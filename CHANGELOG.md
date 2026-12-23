@@ -3,6 +3,16 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 a minor version can break something.
 
+## [0.12.0] - 2026-12-23
+
+### Changed
+
+- The site has a new design, after board: what needs you comes first, and adding work opens in a dialog. You can pick a light or dark theme.
+
+### Fixed
+
+- A refresh no longer takes the keyboard focus or closes what you opened.
+
 ## [0.11.0] - 2026-12-22
 
 ### Added
